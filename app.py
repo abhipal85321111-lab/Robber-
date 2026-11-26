@@ -29,6 +29,20 @@ SEED_URLS = [
     "https://en.wikipedia.org/wiki/Ranchi",
     "https://en.wikipedia.org/wiki/Bihar",
     "https://en.wikipedia.org/wiki/Science",
+    "https://app.netlify.com/drop",
+    "https://tiiny.host",
+    "https://vercel.com",
+    "https://render.com",
+    "https://codepen.io",
+    "https://replit.com",
+    "https://glitch.com",
+    "https://surge.sh",
+    "www.google.com",
+    "https://github.com",
+    "https://appgeyser.com",
+
+    
+
 ]
 
 frontier = deque(SEED_URLS)

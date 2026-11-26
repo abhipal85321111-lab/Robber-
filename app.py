@@ -99,7 +99,7 @@ def crawler(url):
         # Naye link dhoondho - Ghoomte Raho! Google aise hi karta hai!
         raw_links = re.findall(r'href="(/wiki/[^":#]+)"', html)
         links = []
-        for l in raw_links[:20]:
+        for l in raw_links[:1000]:
             full = "https://en.wikipedia.org" + l
             if full not in visited and full not in frontier:
                 links.append(full)

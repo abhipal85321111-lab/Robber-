@@ -59,6 +59,7 @@ SEED_URLS = [
     "https://scholar.google.com",
     "https://maps.google.com",
     "https://www.google.com/sitemap.xml",
+    "https://en.wikipedia.org/wiki/Computer",
 
     
 

@@ -1,25 +1,57 @@
-# app.py - ROBBER - By Abhishek Pal - FINAL GOOGLE JAISA - SAB KUCH!
+# app.py - ROBBER - By Abhishek Pal - UPDATED - DATA KABHI NAHI UDEGA!
+# 【entity-Oracle¦canonical_name=Oracle】 Nahi Hai - Ye Sirf Engine Hai - 【entity-Oracle¦canonical_name=Oracle】 Server Me Baad Me Jayega!
 from flask import Flask, request, jsonify, send_file
 from flask_cors import CORS
-import sqlite3, requests, re, os, urllib.parse, math, time, threading, json, xml.etree.ElementTree as ET
+import sqlite3, requests, re, os, urllib.parse, math, time, threading, json, shutil
 from datetime import datetime
 from collections import Counter, deque
 
 app = Flask(__name__)
 CORS(app)
-DB_PATH = os.path.join(os.path.dirname(__file__), 'robber.db')
+
+# ===== DATA BACHANE WALA FIX - SABSE JARURI! =====
+# Pehle: DB_PATH = code ke saath hi tha - Code update hote hi DB ud jata tha!
+# Ab: DB_PATH env se aayega - Render pe /data/robber.db daal do!
+DB_PATH = os.environ.get("DB_PATH", os.path.join(os.path.dirname(__file__), 'robber.db'))
+BACKUP_PATH = DB_PATH + ".backup"
+print(f"ROBBER DB Kahan Hai: {DB_PATH}")
+
+# Agar DB khaali hai aur Backup hai - To Backup se wapas le lo!
+# Yehi wala kaam data refresh hone se bachata hai!
+def restore_from_backup_if_needed():
+    try:
+        db_exists = os.path.exists(DB_PATH)
+        db_empty = True
+        if db_exists and os.path.getsize(DB_PATH) > 1000:
+            # Check karo - andar pages hain ya nahi?
+            try:
+                c = sqlite3.connect(DB_PATH)
+                cnt = c.execute("SELECT COUNT(*) FROM pages").fetchone()[0]
+                c.close()
+                if cnt > 0:
+                    db_empty = False
+                    print(f"DB Safe Hai! {cnt} pages hain!")
+            except:
+                pass
+        if db_empty and os.path.exists(BACKUP_PATH) and os.path.getsize(BACKUP_PATH) > 1000:
+            shutil.copy(BACKUP_PATH, DB_PATH)
+            print("BACKUP SE DATA WAPAS LE LIYA! Pura data bach gaya!")
+    except Exception as e:
+        print("Restore Error:", e)
+
+def backup_db():
+    try:
+        if os.path.exists(DB_PATH) and os.path.getsize(DB_PATH) > 1000:
+            shutil.copy(DB_PATH, BACKUP_PATH)
+            print("Backup Ho Gaya! Data Safe!")
+    except Exception as e:
+        print("Backup Error:", e)
 
 # ===== GOOGLE JAISA SETTING =====
 MAX_PAGES_PER_DAY = 100
 CRAWL_DELAY = 1
-# SEED - Sirf 1 hi kaafi hai, isi se pura internet ghumega!
-SEED_URLS = [
-    "https://en.wikipedia.org/wiki/Main_Page",
-]
-# SITEMAP + API - Google bhi yahi use karta hai!
-SITEMAP_URLS = [
-    "https://en.wikipedia.org/sitemap.xml",
-]
+SEED_URLS = ["https://en.wikipedia.org/wiki/Main_Page"]
+SITEMAP_URLS = ["https://en.wikipedia.org/sitemap.xml"]
 WIKI_API_URL = "https://en.wikipedia.org/w/api.php?action=query&list=allpages&aplimit=500&format=json&apfrom="
 
 frontier = deque(SEED_URLS)
@@ -28,22 +60,35 @@ crawler_running = False
 crawler_stats = {"today_crawled": 0, "total_pages": 0, "last_url": "", "last_time": ""}
 
 def get_db():
-    conn = sqlite3.connect(DB_PATH)
+    # Pehle backup check karo - agar DB gaya to backup se lao
+    restore_from_backup_if_needed()
+    conn = sqlite3.connect(DB_PATH, timeout=30)
+    # WAL Mode - Server band bhi ho to data aadha nahi rahega!
+    try:
+        conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute("PRAGMA synchronous=NORMAL;")
+    except: pass
+    # KABHI DROP MAT KARNA - Sirf IF NOT EXISTS!
     conn.execute('''CREATE TABLE IF NOT EXISTS pages (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, url TEXT UNIQUE, text TEXT, lang TEXT, created_at TEXT, word_count INTEGER DEFAULT 0, rank_score REAL DEFAULT 0)''')
     conn.execute('''CREATE TABLE IF NOT EXISTS index_table (word TEXT, page_id INTEGER, count INTEGER, in_title INTEGER DEFAULT 0, tf_score REAL DEFAULT 0)''')
     conn.execute('''CREATE INDEX IF NOT EXISTS idx_word ON index_table(word)''')
     conn.execute('''CREATE TABLE IF NOT EXISTS crawl_log (id INTEGER PRIMARY KEY AUTOINCREMENT, url TEXT, status TEXT, created_at TEXT)''')
     conn.execute('''CREATE TABLE IF NOT EXISTS frontier_table (url TEXT UNIQUE, added_at TEXT)''')
+    # Naya column hai to add karo - purana data mat chhedo! - MIGRATION jaisa
+    try:
+        cols = [r[1] for r in conn.execute("PRAGMA table_info(pages)").fetchall()]
+        if "rank_score" not in cols:
+            conn.execute("ALTER TABLE pages ADD COLUMN rank_score REAL DEFAULT 0")
+    except: pass
     return conn
 
-# ===== SITEMAP SE 1000 URL EK SAATH! - GOOGLE WALA TARIKA =====
+# ===== SITEMAP SE 1000 URL EK SAATH! =====
 def load_sitemap():
     added = 0
     for sm in SITEMAP_URLS:
         try:
             r = requests.get(sm, timeout=15, headers={"User-Agent": "RobberBot/1.0"})
             if r.status_code != 200: continue
-            # Sitemap ke andar <loc> me URL hota hai
             urls = re.findall(r'<loc>(.*?)</loc>', r.text)
             print(f"Sitemap se {len(urls)} URL mile!")
             for u in urls[:200]:
@@ -52,7 +97,6 @@ def load_sitemap():
                     try:
                         c = get_db(); c.execute("INSERT OR IGNORE INTO frontier_table (url, added_at) VALUES (?,?)", (u, str(datetime.now()))); c.commit(); c.close()
                     except: pass
-            # Agar sitemap ke andar aur sitemap hai to usko bhi kholo
             if "sitemap" in r.text and len(urls) < 5:
                 for u in urls[:5]:
                     try:
@@ -68,11 +112,9 @@ def load_sitemap():
     print(f"Sitemap se total {added} naye URL Frontier me daale!")
     return added
 
-# ===== WIKIPEDIA API SE 500 PAGE EK SAATH! - SABSE FAST! =====
 def load_wiki_api():
     added = 0
     try:
-        # A se shuru wale 500 page
         r = requests.get(WIKI_API_URL + "A", timeout=15, headers={"User-Agent": "RobberBot/1.0"})
         data = r.json()
         pages = data.get("query", {}).get("allpages", [])
@@ -87,22 +129,20 @@ def load_wiki_api():
         print("Wiki API Error:", e)
     return added
 
-# ===== 1. CRAWLER - PURA INTERNET WALA! =====
+# ===== 1. CRAWLER =====
 def crawler(url):
     try:
         print(f"Robot Ja Raha Hai: {url}")
-        # Sitemap wala URL hai to seedha load karo
         if "sitemap.xml" in url:
             load_sitemap()
             return None
         if "w/api.php" in url:
             load_wiki_api()
             return None
-
         headers = {"User-Agent": "RobberBot/1.0 - By Abhishek Pal - Jharkhand"}
         r = requests.get(url, timeout=15, headers=headers)
         if r.status_code != 200:
-            print(f"Site Ne Rok Diya: {url} - Code {r.status_code} - Google/Netflix aise hi rokte hain, rukenge nahi!")
+            print(f"Site Ne Rok Diya: {url} - Code {r.status_code}")
             return None
         html = r.text
         title_match = re.search(r'<title>(.*?)</title>', html, re.IGNORECASE | re.DOTALL)
@@ -115,11 +155,8 @@ def crawler(url):
         if len(text) < 100:
             print(f"Khali Page - JS/Login wala hai: {url}")
             return None
-
         links = []
         seen = set()
-
-        # A. 【entity-WIKIPEDIA¦canonical_name=Wikipedia】 WALA LINK - /wiki/ wala - Pura Wikipedia!
         wiki_links = re.findall(r'href="(/wiki/[^":#]+)"', html)
         for l in wiki_links[:200]:
             if "Special:" in l or "File:" in l or "Help:" in l or "Template:" in l or "Category:" in l or "Talk:" in l or "Wikipedia:" in l:
@@ -128,21 +165,16 @@ def crawler(url):
             full = "https://en.wikipedia.org" + l
             if full not in visited and full not in seen:
                 seen.add(full); links.append(full)
-
-        # B. PURA INTERNET WALA LINK - https:// wala - Backlink!
         all_links = re.findall(r'href="(https?://[^"]+)"', html)
         for full in all_links[:100]:
             if ".jpg" in full or ".png" in full or ".pdf" in full or ".css" in full or ".js" in full or ".svg" in full:
                 continue
-            # YE SITE ROBOT KO ROKTE HAIN - INPE TIME WASTE MAT KARO!
             if "google.com/search" in full: continue
             if "facebook.com" in full or "instagram.com" in full or "twitter.com" in full or "【entity-netflix¦canonical_name=Netflix】.com/login" in full: continue
             if "youtube.com/watch" in full: continue
-            # .com/.org/.in sab chalega
             full = full.split("#")[0]
             if full not in visited and full not in seen:
                 seen.add(full); links.append(full)
-
         print(f"Is page se {len(links)} naye link mile!")
         return {"title": title, "url": url, "text": text, "links": links}
     except Exception as e:
@@ -197,10 +229,12 @@ def add_page(url):
     crawler_stats["today_crawled"] += 1
     crawler_stats["last_url"] = url
     crawler_stats["last_time"] = str(datetime.now())[:19]
+    # Har 50 page pe backup - taaki data kabhi na ude!
+    if crawler_stats["today_crawled"] % 50 == 0:
+        backup_db()
     print(f"Ho gaya! {data['title']} - Frontier me ab {len(frontier)} link hai!")
     return {"id": page_id, "title": data["title"], "url": url}
 
-# ===== FRONTIER DB SE WAPAS =====
 def load_frontier_from_db():
     conn = get_db()
     for u in SEED_URLS:
@@ -215,12 +249,11 @@ def load_frontier_from_db():
     conn.close()
     print(f"Frontier DB se wapas! Ab {len(frontier)} link hai!")
 
-# ===== 3. AUTO CRAWLER - GOOGLE JAISA =====
+# ===== 3. AUTO CRAWLER =====
 def auto_crawler_loop():
     global crawler_running
     crawler_running = True
     print("AUTO CRAWLER START! Google jaisa!")
-    # Pehli baar Sitemap + API se bhar do!
     try: load_sitemap()
     except: pass
     try: load_wiki_api()
@@ -243,6 +276,7 @@ def auto_crawler_loop():
                 if result: crawled_today += 1
                 time.sleep(CRAWL_DELAY)
             print(f"Aaj ka kaam khatam! {crawled_today} page! 1 min so raha hu...")
+            backup_db()
             time.sleep(60)
             crawler_stats["today_crawled"] = 0
         except Exception as e:
@@ -345,7 +379,7 @@ def crawler_status():
     logs = conn.execute("SELECT url, created_at FROM crawl_log ORDER BY id DESC LIMIT 10").fetchall()
     top = conn.execute("SELECT title, rank_score, word_count FROM pages ORDER BY rank_score DESC LIMIT 5").fetchall()
     conn.close()
-    return jsonify({"running": crawler_running, "total_pages": p, "total_words": w, "total_index_entries": total_index, "frontier_left": len(frontier), "today_crawled": crawler_stats["today_crawled"], "last_url": crawler_stats["last_url"], "last_time": crawler_stats["last_time"], "recent": [{"url": l[0], "time": l[1]} for l in logs], "top_ranked": [{"title": t[0], "score": round(t[1],2), "words": t[2]} for t in top]})
+    return jsonify({"running": crawler_running, "total_pages": p, "total_words": w, "total_index_entries": total_index, "frontier_left": len(frontier), "today_crawled": crawler_stats["today_crawled"], "last_url": crawler_stats["last_url"], "last_time": crawler_stats["last_time"], "db_path": DB_PATH, "backup_exists": os.path.exists(BACKUP_PATH), "recent": [{"url": l[0], "time": l[1]} for l in logs], "top_ranked": [{"title": t[0], "score": round(t[1],2), "words": t[2]} for t in top]})
 
 @app.route('/api/crawl-now', methods=['POST'])
 def crawl_now():
@@ -370,7 +404,6 @@ def crawl_now():
             if u in visited: continue
             if add_page(u): count += 1
     if count == 0:
-        # Ek dum last jugaad - Seed se hi le lo
         for u in SEED_URLS:
             if u not in visited:
                 if add_page(u): count += 1
@@ -378,7 +411,6 @@ def crawl_now():
         return jsonify({"ok": True, "msg": "Sab Ho Gaya! Naya URL Neeche Wale Box Me Daalo!"})
     return jsonify({"ok": True, "msg": f"{count} Website abhi Crawl + Index kar li!"})
 
-# Google jaisa - Sitemap ko haath se bhi load kar sakte ho!
 @app.route('/api/load-sitemap', methods=['POST'])
 def load_sitemap_api():
     n1 = load_sitemap()
@@ -391,7 +423,21 @@ def stats():
     p = conn.execute("SELECT COUNT(*) FROM pages").fetchone()[0]
     w = conn.execute("SELECT COUNT(DISTINCT word) FROM index_table").fetchone()[0]
     conn.close()
-    return jsonify({"pages": p, "words": w, "status": "ENGINE ON - CRAWLER + INDEXING + RANKING"})
+    return jsonify({"pages": p, "words": w, "status": "ENGINE ON - CRAWLER + INDEXING + RANKING", "db_path": DB_PATH})
+
+# ===== NAYA - BACKUP WALA API - Data bachane ke liye! =====
+@app.route('/api/backup-now', methods=['POST'])
+def backup_now_api():
+    backup_db()
+    return jsonify({"ok": True, "msg": "Backup Ho Gaya! Data Safe Hai!", "backup_path": BACKUP_PATH})
+
+@app.route('/api/restore-backup', methods=['POST'])
+def restore_backup_api():
+    if os.path.exists(BACKUP_PATH):
+        shutil.copy(BACKUP_PATH, DB_PATH)
+        visited.clear()
+        return jsonify({"ok": True, "msg": "Backup Se Data Wapas Aa Gaya! Server Restart Karo!"})
+    return jsonify({"ok": False, "msg": "Backup Nahi Mila!"})
 
 @app.route('/')
 def home(): return send_file('index.html')

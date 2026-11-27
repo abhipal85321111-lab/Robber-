@@ -1,7 +1,7 @@
 # app.py - ROBBER - By Abhishek Pal - UPDATED - DATA KABHI NAHI UDEGA!
 # 【entity-Oracle¦canonical_name=Oracle】 Nahi Hai - Ye Sirf Engine Hai - 【entity-Oracle¦canonical_name=Oracle】 Server Me Baad Me Jayega!
 from flask import Flask, request, jsonify, send_file
-from flask_cors import CORS
+from flask_cors import CORS 
 import sqlite3, requests, re, os, urllib.parse, math, time, threading, json, shutil
 from datetime import datetime
 from collections import Counter, deque

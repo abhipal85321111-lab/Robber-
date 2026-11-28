@@ -3,39 +3,95 @@
 <title>Robber - Tera Bhai</title>
 <style>
 *{margin:0;padding:0;box-sizing:border-box;font-family:Arial}
-body{background:#0f0f12;color:#fff;padding:14px;display:flex;flex-direction:column;align-items:center}
-.logo{font-size:54px;font-weight:900;margin-top:16px;text-align:center;letter-spacing:2px;color:#fff}
+body{background:#0f0f12;color:#fff;display:flex;flex-direction:column;align-items:center;padding:14px}
+.logo{font-size:54px;font-weight:900;letter-spacing:2px;margin-top:10px}
 .logo span{color:#FF2D2D}
-.tag{color:#aaa;font-size:13px;text-align:center;margin-top:4px}
-#chat{width:100%;max-width:650px;background:#1c1c22;border-radius:16px;padding:14px;margin-top:16px;min-height:220px;max-height:420px;overflow:auto}
+.tag{color:#aaa;font-size:13px;text-align:center}
+.card{background:#1c1c22;border:1px solid #333;border-radius:20px;padding:20px;width:100%;max-width:380px;margin-top:18px}
+.card input{width:100%;padding:14px;border-radius:12px;border:1px solid #333;background:#0f0f12;color:#fff;outline:none;margin-bottom:12px}
+.card button{width:100%;padding:14px;border-radius:12px;border:none;background:#FF2D2D;color:#fff;font-weight:bold;font-size:16px;cursor:pointer;margin-bottom:10px}
+.card .ghost{background:#2a2a33}
+#msg{text-align:center;font-size:13px;color:#ffb3b3;min-height:18px}
+#searchPage{display:none;width:100%;max-width:650px;flex-direction:column;align-items:center}
+#chat{width:100%;background:#1c1c22;border-radius:16px;padding:14px;margin-top:14px;min-height:220px;max-height:400px;overflow:auto}
 .msg{padding:10px;border-radius:14px;margin:8px 0;max-width:90%;line-height:1.6;font-size:15px}
 .me{background:#FF2D2D;margin-left:auto}
 .bot{background:#2a2a33}
-.row{display:flex;gap:8px;width:100%;max-width:650px;margin-top:12px}
+.row{display:flex;gap:8px;width:100%;margin-top:12px}
 .row input{flex:1;padding:14px;border-radius:28px;border:1px solid #333;background:#1c1c22;color:#fff;outline:none}
-.row button{padding:13px 16px;border-radius:50%;border:none;cursor:pointer;background:#FF2D2D;color:#fff;font-size:18px}
+.row button{padding:13px 16px;border-radius:50%;border:none;background:#FF2D2D;color:#fff;font-size:18px}
 .small{color:#888;font-size:12px;margin-top:10px;text-align:center}
 </style>
 </head><body>
 
 <div class="logo">ROB<span>BER</span></div>
-<div class="tag">TERA BHAI • MALIK - ABHISHEK PAL • ELEXARA • 🧿♥️</div>
+<div class="tag">TERA BHAI • MALIK - ABHISHEK PAL • 🧿♥️</div>
 
-<div id="chat"><div class="msg bot">Haan Bhai Abhishek! 🙏 Main Robber, tera Bhai aa gaya!<br>Bol kya chahiye? Main apne Engine se dhoondh ke dunga!</div></div>
+<!-- LOGIN PAGE -->
+<div id="loginPage" class="card">
+<h2 style="text-align:center;margin-bottom:14px">Login Karo Bhaiya</h2>
+<input id="email" type="email" placeholder="Email likho">
+<input id="pass" type="password" placeholder="Password likho">
+<button onclick="doLogin()">Login Karo</button>
+<button class="ghost" onclick="doSignup()">Naya Account Banao</button>
+<div id="msg"></div>
+</div>
 
-<div class="row"><input id="q" placeholder="Bhai se baat kar... jaise - Prakash kya hai?" onkeydown="if(event.key==='Enter')sendMsg()"><button onclick="sendMsg()">➤</button></div>
-<div class="small">Robber - Tera Bhai • Malik - Abhishek Pal • Jharkhand • 🧿♥️</div>
+<!-- SEARCH PAGE - Login ke baad khulega -->
+<div id="searchPage">
+<div id="chat"><div class="msg bot">Haan Bhai Abhishek! 🙏 Login ho gaya! Bol kya chahiye?</div></div>
+<div class="row"><input id="q" placeholder="Bhai se baat kar..." onkeydown="if(event.key==='Enter')sendMsg()"><button onclick="sendMsg()">➤</button></div>
+<div class="small">Robber - Tera Bhai • Jharkhand • 🧿♥️</div>
+</div>
 
-<script>
-function addMsg(t, who){ let d=document.createElement('div'); d.className='msg '+who; d.innerHTML=t; document.getElementById('chat').appendChild(d); document.getElementById('chat').scrollTop=9999; }
-async function sendMsg(){
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js";
+import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js";
+
+// TERA CONFIG - YAHAN PASTE KARNA HAI - JO TUNE MUJHE BHEJA THA
+const firebaseConfig = {
+  apiKey: "AIzaSyDtFOrAmnMvhXuLKFbyqihrnQWC65KlduQ",
+  authDomain: "robber-b3e70.firebaseapp.com",
+  projectId: "robber-b3e70",
+  storageBucket: "robber-b3e70.firebasestorage.app",
+  messagingSenderId: "353168764720",
+  appId: "1:35316876720:web:5f92b7cOf9784b78a322f5"
+};
+
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+
+function showSearch(){
+  document.getElementById('loginPage').style.display='none';
+  document.getElementById('searchPage').style.display='flex';
+}
+
+onAuthStateChanged(auth, (user)=>{
+  if(user) showSearch();
+});
+
+window.doLogin = async () => {
+  let e=document.getElementById('email').value;
+  let p=document.getElementById('pass').value;
+  try{ await signInWithEmailAndPassword(auth,e,p); showSearch(); }
+  catch(err){ document.getElementById('msg').innerText = "Bhaiya, "+err.message; }
+}
+window.doSignup = async () => {
+  let e=document.getElementById('email').value;
+  let p=document.getElementById('pass').value;
+  try{ await createUserWithEmailAndPassword(auth,e,p); document.getElementById('msg').innerText="Account Ban Gaya! Ab Login Karo!"; }
+  catch(err){ document.getElementById('msg').innerText = "Bhaiya, "+err.message; }
+}
+
+window.sendMsg = async () => {
   let q=document.getElementById('q').value.trim(); if(!q) return;
-  addMsg(q,'me'); document.getElementById('q').value='';
-  addMsg('Ruk bhai, apne Engine me dhoondh raha hu...','bot');
+  let chat=document.getElementById('chat');
+  let m1=document.createElement('div'); m1.className='msg me'; m1.innerText=q; chat.appendChild(m1);
+  document.getElementById('q').value='';
+  let m2=document.createElement('div'); m2.className='msg bot'; m2.innerText='Ruk bhai, Engine me dhoondh raha hu...'; chat.appendChild(m2);
   try{
     let r=await fetch('/api/search?q='+encodeURIComponent(q)); let j=await r.json();
-    addMsg('<b>'+j.title+'</b><br><br>'+j.answer+'<br><br><small style="color:#ff8080">Source: '+j.source+'</small>' + (j.videos && j.videos[0] ? '<br><a href="'+j.videos[0].url+'" target="_blank" style="color:#ff8080">▶️ YouTube pe Dekho</a>' : ''), 'bot');
-    if(j.answer && 'speechSynthesis' in window){ let u=new SpeechSynthesisUtterance(j.answer.slice(0,300)); u.lang='hi-IN'; speechSynthesis.speak(u); }
-  }catch(e){ addMsg('Bhai, thoda ruk ja, Engine ko saans lene de!', 'bot'); }
+    m2.innerHTML='<b>'+j.title+'</b><br><br>'+j.answer+'<br><br><small>Source: '+j.source+'</small>';
+  }catch(e){ m2.innerText='Bhai, thoda ruk ja!'; }
 }
 </script></body></html>

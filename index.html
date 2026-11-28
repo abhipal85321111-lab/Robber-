@@ -1,41 +1,32 @@
 <!DOCTYPE html>
 <html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Robber - Tera Bhai - Google Jaisa Engine</title>
-<style>*{margin:0;padding:0;box-sizing:border-box;font-family:Arial}body{background:#0f0f12;color:#fff;padding:14px;display:flex;flex-direction:column;align-items:center} .logo{font-size:50px;font-weight:bold;margin-top:10px;text-align:center}.logo span:nth-child(1){color:#4285F4}.logo span:nth-child(2){color:#EA4335}.logo span:nth-child(3){color:#FBBC05}.logo span:nth-child(4){color:#4285F4}.logo span:nth-child(5){color:#34A853}.logo span:nth-child(6){color:#EA4335} .tag{color:#aaa;font-size:13px;text-align:center} .card{background:#1c1c22;border:1px solid #333;border-radius:16px;padding:14px;width:100%;max-width:650px;margin-top:14px} #chat{width:100%;max-width:650px;background:#1c1c22;border-radius:16px;padding:14px;margin-top:12px;min-height:200px;max-height:400px;overflow:auto} .msg{padding:10px;border-radius:14px;margin:8px 0;max-width:90%;line-height:1.6;font-size:15px} .me{background:#0b57d0;margin-left:auto} .bot{background:#2a2a33} .row{display:flex;gap:8px;width:100%;max-width:650px;margin-top:12px} .row input{flex:1;padding:14px;border-radius:28px;border:1px solid #333;background:#1c1c22;color:#fff;outline:none} .row button{padding:13px 16px;border-radius:50%;border:none;cursor:pointer;background:#0b57d0;color:#fff} .small{color:#888;font-size:12px;margin-top:10px;text-align:center} .stat{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:8px} .stat div{background:#2a2a33;padding:8px 12px;border-radius:20px;font-size:13px}</style>
+<title>Robber - Tera Bhai</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box;font-family:Arial}
+body{background:#0f0f12;color:#fff;padding:14px;display:flex;flex-direction:column;align-items:center}
+.logo{font-size:54px;font-weight:900;margin-top:16px;text-align:center;letter-spacing:2px;color:#fff}
+.logo span{color:#FF2D2D}
+.tag{color:#aaa;font-size:13px;text-align:center;margin-top:4px}
+#chat{width:100%;max-width:650px;background:#1c1c22;border-radius:16px;padding:14px;margin-top:16px;min-height:220px;max-height:420px;overflow:auto}
+.msg{padding:10px;border-radius:14px;margin:8px 0;max-width:90%;line-height:1.6;font-size:15px}
+.me{background:#FF2D2D;margin-left:auto}
+.bot{background:#2a2a33}
+.row{display:flex;gap:8px;width:100%;max-width:650px;margin-top:12px}
+.row input{flex:1;padding:14px;border-radius:28px;border:1px solid #333;background:#1c1c22;color:#fff;outline:none}
+.row button{padding:13px 16px;border-radius:50%;border:none;cursor:pointer;background:#FF2D2D;color:#fff;font-size:18px}
+.small{color:#888;font-size:12px;margin-top:10px;text-align:center}
+</style>
 </head><body>
-<div class="logo"><span>R</span><span>o</span><span>b</span><span>b</span><span>e</span><span>r</span></div>
-<div class="tag">TERA BHAI • MALIK - ABHISHEK PAL • GOOGLE JAISA CRAWLER WALA ENGINE 🧿♥️</div>
 
-<div class="card">
-<b>🕷️ GOOGLE JAISA CRAWLER - KHUD GHOOM RAHA HAI!</b>
-<p style="color:#aaa;font-size:13px;margin-top:6px">Crawler khud ghoom-ghoom ke data la raha hai! Tu bas baat kar!</p>
-<div class="stat"><div id="sPages">Pages: ...</div><div id="sWords">Words: ...</div><div id="sFrontier">Baki: ...</div><div id="sLast">Last: ...</div></div>
-<div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;justify-content:center">
-<button onclick="crawlNow()" style="padding:10px 16px;border-radius:20px;background:#22C55E;color:#fff;border:none;cursor:pointer">🕷️ Abhi Crawl Karo - 5 Page!</button>
-<button onclick="checkStatus()" style="padding:10px 16px;border-radius:20px;background:#333;color:#fff;border:none;cursor:pointer">🔄 Status Dekho</button>
-</div>
-</div>
+<div class="logo">ROB<span>BER</span></div>
+<div class="tag">TERA BHAI • MALIK - ABHISHEK PAL • ELEXARA • 🧿♥️</div>
 
-<div id="chat"><div class="msg bot">Haan Bhai Abhishek! 🙏 Main Robber, tera Bhai aa gaya!<br>Bol kya chahiye? Main apne Engine se dhoondh ke dunga! Crawler piche se khud data la raha hai!</div></div>
+<div id="chat"><div class="msg bot">Haan Bhai Abhishek! 🙏 Main Robber, tera Bhai aa gaya!<br>Bol kya chahiye? Main apne Engine se dhoondh ke dunga!</div></div>
 
 <div class="row"><input id="q" placeholder="Bhai se baat kar... jaise - Prakash kya hai?" onkeydown="if(event.key==='Enter')sendMsg()"><button onclick="sendMsg()">➤</button></div>
 <div class="small">Robber - Tera Bhai • Malik - Abhishek Pal • Jharkhand • 🧿♥️</div>
 
 <script>
-async function checkStatus(){
-  try{
-    let r = await fetch('/api/crawler-status'); let j = await r.json();
-    document.getElementById('sPages').innerText = 'Pages: ' + j.total_pages;
-    document.getElementById('sWords').innerText = 'Words: ' + j.total_words;
-    document.getElementById('sFrontier').innerText = 'Baki: ' + j.frontier_left + ' link';
-    document.getElementById('sLast').innerText = 'Last: ' + (j.last_url ? j.last_url.split('/').pop() : 'Abhi shuru...');
-  }catch(e){}
-}
-async function crawlNow(){
-  addMsg('Bhai, abhi 5 page crawl kar raha hu...', 'bot');
-  let r = await fetch('/api/crawl-now', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({})});
-  let j = await r.json(); addMsg(j.msg, 'bot'); checkStatus();
-}
 function addMsg(t, who){ let d=document.createElement('div'); d.className='msg '+who; d.innerHTML=t; document.getElementById('chat').appendChild(d); document.getElementById('chat').scrollTop=9999; }
 async function sendMsg(){
   let q=document.getElementById('q').value.trim(); if(!q) return;
@@ -43,9 +34,8 @@ async function sendMsg(){
   addMsg('Ruk bhai, apne Engine me dhoondh raha hu...','bot');
   try{
     let r=await fetch('/api/search?q='+encodeURIComponent(q)); let j=await r.json();
-    addMsg('<b>'+j.title+'</b><br><br>'+j.answer+'<br><br><small style="color:#8ab4f8">Source: '+j.source+' | '+ (j.rank_info||'') +'</small>' + (j.videos && j.videos[0] ? '<br><a href="'+j.videos[0].url+'" target="_blank" style="color:#8ab4f8">▶️ YouTube pe Dekho</a>' : ''), 'bot');
+    addMsg('<b>'+j.title+'</b><br><br>'+j.answer+'<br><br><small style="color:#ff8080">Source: '+j.source+'</small>' + (j.videos && j.videos[0] ? '<br><a href="'+j.videos[0].url+'" target="_blank" style="color:#ff8080">▶️ YouTube pe Dekho</a>' : ''), 'bot');
     if(j.answer && 'speechSynthesis' in window){ let u=new SpeechSynthesisUtterance(j.answer.slice(0,300)); u.lang='hi-IN'; speechSynthesis.speak(u); }
   }catch(e){ addMsg('Bhai, thoda ruk ja, Engine ko saans lene de!', 'bot'); }
 }
-checkStatus(); setInterval(checkStatus, 10000);
 </script></body></html>

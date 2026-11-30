@@ -2,7 +2,7 @@
 # PYTHON = Boss + Crawler | JAVA = Indexer | C++ = Ranker | GO = Fast Gate
 from flask import Flask, request, jsonify, send_file
 from flask_cors import CORS 
-import sqlite3, requests, re, os, urllib.parse, math, time, threading, json, shutil, subprocess
+import sqlite3, requests, re, os, urllib.parse, math, time, threading, json, shutil, subprocess, random
 from datetime import datetime
 from collections import Counter, deque
 
@@ -40,9 +40,7 @@ def backup_db():
     except Exception as e:
         print("Backup Error:", e)
 
-# ===== NAYA - CHARO KO BULANE WALA - HELPER =====
 def call_java_indexer():
-    # JAVA - Bada Index banayega - Agar Java nahi hai to Python wala hi chalega
     try:
         r = subprocess.run(["java", "Indexer", DB_PATH], timeout=10, capture_output=True, text=True)
         if r.returncode == 0:
@@ -53,7 +51,6 @@ def call_java_indexer():
     return False
 
 def call_cpp_ranker(query):
-    # C++ - Ranking tez karega - Agar C++ nahi hai to Python wala hi chalega
     try:
         r = subprocess.run(["./ranker", query, DB_PATH], timeout=5, capture_output=True, text=True)
         if r.returncode == 0 and r.stdout.strip():
@@ -64,13 +61,45 @@ def call_cpp_ranker(query):
     return None
 
 def call_go_gate():
-    # GO - Sirf info ke liye - Go alag port 8080 pe chalega
     return "GO Gate - Port 8080 pe chal raha hai - /go-search"
 
 MAX_PAGES_PER_DAY = 100
 CRAWL_DELAY = 1
-SEED_URLS = ["https://en.wikipedia.org/wiki/Main_Page"]
-SITEMAP_URLS = ["https://en.wikipedia.org/sitemap.xml"]
+# ===== PURA INTERNET WALA SEED - AB SIRF WIKIPEDIA NAHI =====
+SEED_URLS = [
+    "https://en.wikipedia.org/wiki/Main_Page",
+    "https://www.bbc.com/news",
+    "https://www.bbc.com",
+    "https://www.ndtv.com",
+    "https://timesofindia.indiatimes.com",
+    "https://www.hindustantimes.com",
+    "https://www.github.com/explore",
+    "https://www.stackoverflow.com",
+    "https://news.ycombinator.com",
+    "https://www.reddit.com/r/news/",
+    "https://en.wikipedia.org/wiki/India",
+    "https://en.wikipedia.org/wiki/Technology",
+    "https://en.wikipedia.org/wiki/Science",
+    "https://www.nasa.gov",
+    "https://www.isro.gov.in",
+    "https://www.moneycontrol.com",
+    "https://www.cricbuzz.com",
+    "https://www.bbc.com/sport",
+    "https://www.thehindu.com",
+    "https://indianexpress.com",
+    "https://www.wired.com",
+    "https://techcrunch.com",
+    "https://www.geeksforgeeks.org",
+    "https://www.w3schools.com",
+]
+SITEMAP_URLS = [
+    "https://en.wikipedia.org/sitemap.xml",
+    "https://www.bbc.com/sitemap.xml",
+    "https://www.ndtv.com/sitemaps/sitemap.xml",
+    "https://timesofindia.indiatimes.com/sitemap.xml",
+    "https://www.nasa.gov/sitemap.xml",
+    "https://techcrunch.com/sitemap.xml",
+]
 WIKI_API_URL = "https://en.wikipedia.org/w/api.php?action=query&list=allpages&aplimit=500&format=json&apfrom="
 
 frontier = deque(SEED_URLS)
@@ -156,23 +185,40 @@ def crawler(url):
         if len(text) < 100:
             print(f"Khali Page - JS/Login wala hai: {url}")
             return None
+        # ===== NAYA - PURA INTERNET WALA LINK PAKADNE WALA =====
         links = []; seen = set()
+        # 1. Wikipedia wale link - thode kam liye
         wiki_links = re.findall(r'href="(/wiki/[^":#]+)"', html)
-        for l in wiki_links[:200]:
+        for l in wiki_links[:100]:
             if "Special:" in l or "File:" in l or "Help:" in l or "Template:" in l or "Category:" in l or "Talk:" in l or "Wikipedia:" in l: continue
             if "%" in l: continue
             full = "https://en.wikipedia.org" + l
             if full not in visited and full not in seen:
                 seen.add(full); links.append(full)
+        # 2. BAHAR WALE LINK - YEHI ASLI INTERNET HAI!
         all_links = re.findall(r'href="(https?://[^"]+)"', html)
-        for full in all_links[:100]:
-            if ".jpg" in full or ".png" in full or ".pdf" in full or ".css" in full or ".js" in full or ".svg" in full: continue
+        for full in all_links[:200]:
+            if ".jpg" in full or ".png" in full or ".pdf" in full or ".css" in full or ".js" in full or ".svg" in full or ".mp4" in full or ".webp" in full: continue
             if "google.com/search" in full: continue
             if "facebook.com" in full or "instagram.com" in full or "twitter.com" in full or "【entity-netflix¦canonical_name=Netflix】.com/login" in full: continue
             if "youtube.com/watch" in full: continue
+            # Wikipedia ko zyada bhari mat hone do
+            wiki_count = len([x for x in links if "wikipedia" in x])
+            if "en.wikipedia.org" in full and wiki_count > 50:
+                continue
             full = full.split("#")[0]
             if full not in visited and full not in seen:
                 seen.add(full); links.append(full)
+        # 3. Relative link bhi uthao - jaise /news/india
+        try:
+            base = url.split("/")[0] + "//" + url.split("/")[2] if "://" in url else url
+            rel_links = re.findall(r'href="(/[^"/][^"]*)"', html)
+            for l in rel_links[:100]:
+                if ".jpg" in l or ".png" in l or ".css" in l or ".js" in l: continue
+                full = base + l
+                if full not in visited and full not in seen:
+                    seen.add(full); links.append(full)
+        except: pass
         print(f"Is page se {len(links)} naye link mile!")
         return {"title": title, "url": url, "text": text, "links": links}
     except Exception as e:
@@ -266,7 +312,14 @@ def auto_crawler_loop():
                 except: pass
                 if url in visited: continue
                 result = add_page(url)
-                if result: crawled_today += 1
+                if result:
+                    crawled_today += 1
+                    # ===== NAYA - HAR 10 PAGE PE NAYA ILAKA KHOLO =====
+                    if crawled_today % 10 == 0:
+                        new_seed = random.choice(SEED_URLS)
+                        if new_seed not in visited and new_seed not in frontier:
+                            frontier.append(new_seed)
+                            print(f"Naya Ilaka Khola: {new_seed}")
                 time.sleep(CRAWL_DELAY)
             print(f"Aaj ka kaam khatam! {crawled_today} page! 1 min so raha hu...")
             backup_db()
@@ -361,16 +414,12 @@ def search():
         return jsonify({"title": best["title"], "answer": best["snippet"], "source": "Robber Own Engine - Ranked", "url": best["url"], "photo": "", "results": results, "rank_info": f"Top Score: {best['score']} | Matched: {best['matched_words']}/{best['total_words']} words", "videos": [{"title": f"{q} - YouTube par dekho", "url": f"https://www.youtube.com/results?search_query={urllib.parse.quote(q)}", "thumb": ""}]})
     return jsonify({"title": q, "answer": "Ye wala mere Engine me abhi nahi hai. Crawler khud ghoom raha hai, thodi der me aa jayega! Tab tak YouTube dekh lo!", "source": "Robber Own Engine", "results": [], "videos": []})
 
-# ===== NAYA - CHARO LANGUAGE WALA SEARCH =====
 @app.route('/api/search-v2')
 def search_v2():
     q = request.args.get('q','').strip()
     if not q: return jsonify({"error":"Kuch likho!"})
-    # 1. JAVA - Index fresh karo
     call_java_indexer()
-    # 2. C++ - Ranking check karo
     cpp_out = call_cpp_ranker(q)
-    # 3. PYTHON - Apna purana wala search - wahi final hai
     results, clean_q = search_with_ranking(q)
     return jsonify({"engine": "PYTHON + JAVA + C++ + GO", "cpp_ranker": cpp_out or "Python ranking use hua", "go_gate": call_go_gate(), "results": results, "title": results[0]["title"] if results else q, "answer": results[0]["snippet"] if results else "Abhi nahi mila"})
 
@@ -445,6 +494,50 @@ def restore_backup_api():
         visited.clear()
         return jsonify({"ok": True, "msg": "Backup Se Data Wapas Aa Gaya! Server Restart Karo!"})
     return jsonify({"ok": False, "msg": "Backup Nahi Mila!"})
+
+# ===== NAYA ADD KIYA - CONSOLE KE LIYE - PURANA KUCH NAHI HATAYA =====
+CONSOLE_KEY = os.environ.get("CONSOLE_KEY", "CHANGE-ME-IN-RENDER")
+
+def check_console():
+    return request.args.get('console_key') == CONSOLE_KEY or request.headers.get('X-Console-Key') == CONSOLE_KEY
+
+@app.route('/api/console/live')
+def console_live():
+    if not check_console():
+        return jsonify({"ok": False, "msg": "Galat Console Key!"}), 403
+    conn = get_db()
+    p = conn.execute("SELECT COUNT(*) FROM pages").fetchone()[0]
+    w = conn.execute("SELECT COUNT(DISTINCT word) FROM index_table").fetchone()[0]
+    total_index = conn.execute("SELECT COUNT(*) FROM index_table").fetchone()[0]
+    logs = conn.execute("SELECT url, created_at FROM crawl_log ORDER BY id DESC LIMIT 10").fetchall()
+    top = conn.execute("SELECT title, rank_score, word_count FROM pages ORDER BY rank_score DESC LIMIT 5").fetchall()
+    conn.close()
+    return jsonify({"ok": True, "live": {"abhi_dekh_raha_hai": crawler_stats["last_url"], "last_time": crawler_stats["last_time"], "today_crawled": crawler_stats["today_crawled"], "frontier_left": len(frontier), "recent": [{"url": l[0], "time": l[1]} for l in logs]}, "total": {"pages": p, "words": w, "total_index": total_index}, "storage": {"human": f"{p*15} KB"}, "companies": [], "top_ranked": [{"title": t[0], "score": round(t[1] or 0,2), "words": t[2]} for t in top]})
+
+@app.route('/api/console/add-company', methods=['POST'])
+def console_add_company():
+    if not check_console():
+        return jsonify({"ok": False, "msg": "Galat Console Key!"}), 403
+    d = request.json or {}
+    url = d.get('url','') or d.get('website','')
+    if not url:
+        return jsonify({"ok": False, "msg": "URL do!"})
+    if url in visited: visited.remove(url)
+    result = add_page(url)
+    if result:
+        return jsonify({"ok": True, "msg": f"Company Add Ho Gayi! {result['title']}"})
+    return jsonify({"ok": False, "msg": "Is URL se data nahi mila!"})
+
+@app.route('/api/console/rank', methods=['POST'])
+def console_rank():
+    if not check_console():
+        return jsonify({"ok": False, "msg": "Galat Console Key!"}), 403
+    d = request.json or {}
+    q = d.get('query','') or d.get('q','')
+    if not q:
+        return jsonify({"ok": False, "msg": "Query do!"})
+    results, clean_q = search_with_ranking(q)
+    return jsonify({"ok": True, "query": q, "clean_query": clean_q, "results": results})
 
 @app.route('/')
 def home(): return send_file('index.html')

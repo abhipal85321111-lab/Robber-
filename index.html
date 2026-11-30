@@ -1,97 +1,127 @@
 <!DOCTYPE html>
-<html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Robber - Tera Bhai</title>
+<html lang="hi"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ROBBER - Search Karo Bhai</title>
 <style>
-*{margin:0;padding:0;box-sizing:border-box;font-family:Arial}
-body{background:#0f0f12;color:#fff;display:flex;flex-direction:column;align-items:center;padding:14px}
-.logo{font-size:54px;font-weight:900;letter-spacing:2px;margin-top:10px}
+*{margin:0;padding:0;box-sizing:border-box;font-family:'Segoe UI',Arial}
+body{background:#0a0a0f;color:#fff;min-height:100vh}
+.top{display:flex;justify-content:space-between;padding:14px 20px;font-size:13px;color:#bbb}
+.top a{color:#bbb;text-decoration:none;margin-left:16px}
+.top a:hover{color:#fff}
+.center{display:flex;flex-direction:column;align-items:center;margin-top:60px;padding:0 16px}
+.logo{font-size:72px;font-weight:900;letter-spacing:3px;line-height:1}
 .logo span{color:#FF2D2D}
-.tag{color:#aaa;font-size:13px;text-align:center}
-.card{background:#1c1c22;border:1px solid #333;border-radius:20px;padding:20px;width:100%;max-width:380px;margin-top:18px}
-.card input{width:100%;padding:14px;border-radius:12px;border:1px solid #333;background:#0f0f12;color:#fff;outline:none;margin-bottom:12px}
-.card button{width:100%;padding:14px;border-radius:12px;border:none;background:#FF2D2D;color:#fff;font-weight:bold;font-size:16px;cursor:pointer;margin-bottom:10px}
-.card .ghost{background:#2a2a33}
-#msg{text-align:center;font-size:13px;color:#ffb3b3;min-height:18px}
-#searchPage{display:none;width:100%;max-width:650px;flex-direction:column;align-items:center}
-#chat{width:100%;background:#1c1c22;border-radius:16px;padding:14px;margin-top:14px;min-height:220px;max-height:400px;overflow:auto}
-.msg{padding:10px;border-radius:14px;margin:8px 0;max-width:90%;line-height:1.6;font-size:15px}
-.me{background:#FF2D2D;margin-left:auto}
-.bot{background:#2a2a33}
-.row{display:flex;gap:8px;width:100%;margin-top:12px}
-.row input{flex:1;padding:14px;border-radius:28px;border:1px solid #333;background:#1c1c22;color:#fff;outline:none}
-.row button{padding:13px 16px;border-radius:50%;border:none;background:#FF2D2D;color:#fff;font-size:18px}
-.small{color:#888;font-size:12px;margin-top:10px;text-align:center}
+.tag{color:#888;font-size:14px;margin-top:6px;letter-spacing:1px}
+.search-box{display:flex;align-items:center;background:#1c1c22;border:1px solid #333;border-radius:50px;padding:6px 6px 6px 20px;width:100%;max-width:620px;margin-top:30px;box-shadow:0 10px 30px rgba(0,0,0,.5)}
+.search-box:focus-within{border-color:#FF2D2D;box-shadow:0 0 0 3px rgba(255,45,45,.2)}
+.search-box input{flex:1;background:transparent;border:none;outline:none;color:#fff;font-size:17px;padding:12px 0}
+.search-box button{background:#FF2D2D;border:none;color:#fff;padding:12px 22px;border-radius:50px;font-weight:800;cursor:pointer;font-size:15px}
+.tabs{display:flex;gap:22px;margin-top:22px;font-size:14px;color:#aaa}
+.tabs b{color:#fff;border-bottom:2px solid #FF2D2D;padding-bottom:5px;cursor:pointer}
+.tabs span{cursor:pointer}
+.tabs span:hover{color:#fff}
+#results{width:100%;max-width:680px;margin:24px auto;padding:0 16px;padding-bottom:60px}
+.card{background:#15151c;border:1px solid #26262e;border-radius:18px;padding:16px;margin-bottom:14px}
+.card h3{font-size:18px;color:#4da6ff;cursor:pointer}
+.card h3:hover{text-decoration:underline}
+.card .url{color:#2ecc71;font-size:12px;margin:4px 0}
+.card p{color:#ccc;font-size:14px;line-height:1.6}
+.card .score{font-size:11px;color:#888;margin-top:8px}
+.photo-row{display:flex;gap:10px;overflow-x:auto;padding-bottom:6px}
+.photo-row img{width:160px;height:110px;object-fit:cover;border-radius:12px;border:1px solid #333}
+.video-card{display:flex;gap:12px;align-items:center;background:#1c1c22;border-radius:14px;padding:10px;margin-bottom:10px}
+.video-card .play{width:70px;height:48px;background:#FF2D2D;border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:22px}
+.footer{text-align:center;color:#555;font-size:12px;padding:20px}
 </style>
 </head><body>
 
-<div class="logo">ROB<span>BER</span></div>
-<div class="tag">TERA BHAI • MALIK - ABHISHEK PAL • 🧿♥️</div>
-
-<!-- LOGIN PAGE -->
-<div id="loginPage" class="card">
-<h2 style="text-align:center;margin-bottom:14px">Login Karo Bhaiya</h2>
-<input id="email" type="email" placeholder="Email likho">
-<input id="pass" type="password" placeholder="Password likho">
-<button onclick="doLogin()">Login Karo</button>
-<button class="ghost" onclick="doSignup()">Naya Account Banao</button>
-<div id="msg"></div>
+<div class="top">
+  <span>🧿 ROBBER - Jharkhand</span>
+  <span><a href="#" onclick="showAdmin()">Admin</a><a href="#">Images</a><a href="#">Videos</a><a href="#" onclick="doLoginPrompt()">Login</a></span>
 </div>
 
-<!-- SEARCH PAGE - Login ke baad khulega -->
-<div id="searchPage">
-<div id="chat"><div class="msg bot">Haan Bhai Abhishek! 🙏 Login ho gaya! Bol kya chahiye?</div></div>
-<div class="row"><input id="q" placeholder="Bhai se baat kar..." onkeydown="if(event.key==='Enter')sendMsg()"><button onclick="sendMsg()">➤</button></div>
-<div class="small">Robber - Tera Bhai • Jharkhand • 🧿♥️</div>
+<div class="center" id="home">
+  <div class="logo">ROB<span>BER</span></div>
+  <div class="tag">TERA BHAI • MALIK - ABHISHEK PAL • SEARCH KARO BHAI</div>
+
+  <div class="search-box">
+    <input id="q" placeholder="Kuch bhi search karo... jaise - Suraj kya hai?" onkeydown="if(event.key==='Enter')doSearch()">
+    <button onclick="doSearch()">Search 🔍</button>
+  </div>
+
+  <div class="tabs">
+    <b onclick="setTab('all',this)">🌐 All</b>
+    <span onclick="setTab('images',this)">🖼️ Images</span>
+    <span onclick="setTab('videos',this)">🎬 Videos</span>
+    <span onclick="setTab('news',this)">📰 News</span>
+  </div>
+  <div style="margin-top:16px;color:#777;font-size:13px">Trending: <span style="color:#FF2D2D;cursor:pointer" onclick="quick('Suraj')">Suraj</span> • <span style="color:#FF2D2D;cursor:pointer" onclick="quick('Chand')">Chand</span> • <span style="color:#FF2D2D;cursor:pointer" onclick="quick('Bijli')">Bijli</span></div>
 </div>
 
-<script type="module">
-import { initializeApp } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js";
-import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js";
+<div id="results"></div>
+<div class="footer">ROBBER © 2026 - By Abhishek Pal - Jharkhand • Google jaisa, par apna hai!</div>
 
-// TERA CONFIG - YAHAN PASTE KARNA HAI - JO TUNE MUJHE BHEJA THA
-const firebaseConfig = {
-  apiKey: "AIzaSyDtfOrAmnMvhXuLkFbyqihrnQWC65klduQ",
-  authDomain: "robber-b3e70.firebaseapp.com",
-  projectId: "robber-b3e70",
-  storageBucket: "robber-b3e70.firebasestorage.app",
-  messagingSenderId: "353168764720",
-  appId: "1:353168764720:web:5f92b7c0f9784b78a322f5",
-};
-
-const app = initializeApp(firebaseConfig);
-const auth = getAuth(app);
-
-function showSearch(){
-  document.getElementById('loginPage').style.display='none';
-  document.getElementById('searchPage').style.display='flex';
+<script>
+let currentTab = 'all';
+function setTab(t, el){
+  currentTab = t;
+  document.querySelectorAll('.tabs b, .tabs span').forEach(e=>{e.style.color='';e.style.borderBottom='';e.tagName==='B'?e.outerHTML='<span onclick="setTab(\''+e.innerText.trim().split(' ')[1].toLowerCase()+'\',this)">'+e.innerHTML+'</span>':''});
+  el.style.color='#fff'; el.style.borderBottom='2px solid #FF2D2D';
+  let q = document.getElementById('q').value;
+  if(q) doSearch();
 }
+function quick(t){ document.getElementById('q').value=t; doSearch(); }
 
-onAuthStateChanged(auth, (user)=>{
-  if(user) showSearch();
-});
+async function doSearch(){
+  let q = document.getElementById('q').value.trim();
+  if(!q) return;
+  let box = document.getElementById('results');
+  box.innerHTML = '<p style="text-align:center;color:#aaa">Ruk bhai, ROBBER Engine me dhoondh raha hu... 🔍</p>';
+  document.getElementById('home').style.marginTop='20px';
 
-window.doLogin = async () => {
-  let e=document.getElementById('email').value;
-  let p=document.getElementById('pass').value;
-  try{ await signInWithEmailAndPassword(auth,e,p); showSearch(); }
-  catch(err){ document.getElementById('msg').innerText = "Bhaiya, "+err.message; }
-}
-window.doSignup = async () => {
-  let e=document.getElementById('email').value;
-  let p=document.getElementById('pass').value;
-  try{ await createUserWithEmailAndPassword(auth,e,p); document.getElementById('msg').innerText="Account Ban Gaya! Ab Login Karo!"; }
-  catch(err){ document.getElementById('msg').innerText = "Bhaiya, "+err.message; }
-}
-
-window.sendMsg = async () => {
-  let q=document.getElementById('q').value.trim(); if(!q) return;
-  let chat=document.getElementById('chat');
-  let m1=document.createElement('div'); m1.className='msg me'; m1.innerText=q; chat.appendChild(m1);
-  document.getElementById('q').value='';
-  let m2=document.createElement('div'); m2.className='msg bot'; m2.innerText='Ruk bhai, Engine me dhoondh raha hu...'; chat.appendChild(m2);
   try{
-    let r=await fetch('/api/search?q='+encodeURIComponent(q)); let j=await r.json();
-    m2.innerHTML='<b>'+j.title+'</b><br><br>'+j.answer+'<br><br><small>Source: '+j.source+'</small>';
-  }catch(e){ m2.innerText='Bhai, thoda ruk ja!'; }
+    let r = await fetch('/api/search?q='+encodeURIComponent(q));
+    let j = await r.json();
+
+    let html = '';
+
+    // IMAGES TAB - Photo dikhega
+    if(currentTab==='images'){
+      html += '<h2 style="margin-bottom:12px">🖼️ Images - '+q+'</h2><div class="photo-row">';
+      let imgs = j.results || [];
+      if(imgs.length===0) html += '<p>Abhi photo nahi mila, crawler la raha hai!</p>';
+      imgs.forEach(it=>{
+        html += `<img src="https://picsum.photos/seed/${encodeURIComponent(it.title)}/400/250" title="${it.title}">`;
+      });
+      html += '</div><p style="color:#888;font-size:12px">Ye demo photos hai, asli photo crawler se aayenge!</p>';
+    }
+    // VIDEOS TAB
+    else if(currentTab==='videos'){
+      html += '<h2 style="margin-bottom:12px">🎬 Videos - '+q+'</h2>';
+      (j.videos||[]).forEach(v=>{
+        html += `<div class="video-card"><div class="play">▶</div><div><b>${v.title}</b><br><a href="${v.url}" target="_blank" style="color:#4da6ff;font-size:13px">YouTube par dekho →</a></div></div>`;
+      });
+      if(!j.videos || j.videos.length===0) html += '<p>No video mila!</p>';
+    }
+    // ALL / NEWS - Normal Google jaisa result
+    else {
+      if(j.results && j.results.length>0){
+        j.results.forEach(it=>{
+          html += `<div class="card"><h3 onclick="window.open('${it.url}','_blank')">${it.title}</h3><div class="url">${it.url}</div><p>${it.snippet}</p><div class="score">Score: ${it.score} • Matched: ${it.matched_words}/${it.total_words} • Source: ROBBER Engine</div></div>`;
+        });
+      } else {
+        html += `<div class="card"><h3>${j.title}</h3><p>${j.answer}</p></div>`;
+      }
+      // Neeche Video bhi dikhao - Premium feel
+      if(j.videos && j.videos.length>0){
+        html += '<h3 style="margin:16px 0 10px">🎬 Related Video</h3>';
+        j.videos.forEach(v=>{ html += `<div class="video-card"><div class="play">▶</div><div><b>${v.title}</b><br><a href="${v.url}" target="_blank" style="color:#4da6ff">YouTube →</a></div></div>`; });
+      }
+    }
+    box.innerHTML = html;
+  }catch(e){
+    box.innerHTML = '<p style="text-align:center">Bhai, thoda ruk ja! Engine busy hai!</p>';
+  }
 }
+function doLoginPrompt(){ alert('Login abhi Search ke liye zaroori nahi hai! Google jaisa hai - seedha search karo! Admin ke liye alag login hoga!'); }
+function showAdmin(){ alert('Admin Panel abhi ban raha hai! Sirf Malik - Abhishek Pal ke liye!'); }
 </script></body></html>

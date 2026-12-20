@@ -1466,7 +1466,696 @@ def ping():
     return 'pong'
 
 # ===== PART 47 KHATAM =====
+# ===== PART 48/80 - Click Track =====
+@app.route('/api/click', methods=['POST'])
+def api_click():
+    data = request.get_json(silent=True) or {}
+    url = data.get('url', '')
+    if url:
+        conn = get_db()
+        try:
+            conn.execute("UPDATE pages SET clicks = clicks + 1 WHERE url=?",
+                         (url,))
+            conn.commit()
+        finally:
+            conn.close()
+    return jsonify({"ok": True})
 
+# ===== PART 48 KHATAM =====
+# ===== PART 49/80 - Safe Columns =====
+def ensure_columns():
+    conn = get_db()
+    try:
+        cols = [r[1] for r in conn.execute("PRAGMA table_info(pages)")]
+        if 'clicks' not in cols:
+            conn.execute("ALTER TABLE pages ADD COLUMN clicks INTEGER DEFAULT 0")
+        if 'image' not in cols:
+            conn.execute("ALTER TABLE pages ADD COLUMN image TEXT DEFAULT ''")
+        if 'lang' not in cols:
+            conn.execute("ALTER TABLE pages ADD COLUMN lang TEXT DEFAULT 'en'")
+        conn.commit()
+    except Exception:
+        pass
+    finally:
+        conn.close()
+
+ensure_columns()
+
+# ===== PART 49 KHATAM =====
+# ===== PART 50/80 - Click Boost =====
+def click_boost(url):
+    try:
+        conn = get_db()
+        row = conn.execute("SELECT clicks FROM pages WHERE url=?",
+                           (url,)).fetchone()
+        conn.close()
+        return min((row[0] or 0) * 0.1, 5) if row else 0
+    except Exception:
+        return 0
+
+# ===== PART 50 KHATAM =====
+# ===== PART 51/80 - Spelling Fix =====
+SPELL_FIX = {
+    'googel': 'google', 'youtub': 'youtube', 'facbook': 'facebook',
+    'instgram': 'instagram', 'watsapp': 'whatsapp', 'crickt': 'cricket',
+    'movis': 'movies', 'songs': 'songs', 'weathr': 'weather',
+    'neews': 'news', 'jamshedpur': 'jamshedpur',
+}
+
+def fix_spelling(q):
+    words = q.lower().split()
+    return ' '.join(SPELL_FIX.get(w, w) for w in words)
+
+# ===== PART 51 KHATAM =====
+# ===== PART 52/80 - Suggestions =====
+@app.route('/api/suggest')
+def api_suggest():
+    q = (request.args.get('q') or '').strip().lower()
+    if len(q) < 2:
+        return jsonify({"suggestions": []})
+    conn = get_db()
+    try:
+        rows = conn.execute("""
+            SELECT query, COUNT(*) c FROM searches
+            WHERE query LIKE ? GROUP BY query
+            ORDER BY c DESC LIMIT 8
+        """, (q + '%',)).fetchall()
+    finally:
+        conn.close()
+    return jsonify({"suggestions": [r[0] for r in rows]})
+
+# ===== PART 52 KHATAM =====
+# ===== PART 53/80 - Trending =====
+@app.route('/api/trending')
+def api_trending():
+    conn = get_db()
+    try:
+        rows = conn.execute("""
+            SELECT query, COUNT(*) c FROM searches
+            WHERE created_at >= datetime('now', '-1 day')
+            GROUP BY query ORDER BY c DESC LIMIT 10
+        """).fetchall()
+        if not rows:
+            rows = conn.execute("""
+                SELECT query, COUNT(*) c FROM searches
+                GROUP BY query ORDER BY c DESC LIMIT 10
+            """).fetchall()
+    finally:
+        conn.close()
+    return jsonify({"trending": [
+        {"query": r[0], "count": r[1]} for r in rows]})
+
+# ===== PART 53 KHATAM =====
+# ===== PART 54/80 - Image Search =====
+@app.route('/api/images')
+def api_images():
+    q = (request.args.get('q') or '').strip()
+    if not q:
+        return jsonify({"results": []})
+    words = [w for w in q.lower().split() if len(w) > 2]
+    if not words:
+        return jsonify({"results": []})
+    like = ' AND '.join(["(title LIKE ? OR description LIKE ?)"] * len(words))
+    params = []
+    for w in words:
+        params += [f'%{w}%', f'%{w}%']
+    conn = get_db()
+    try:
+        rows = conn.execute(f"""
+            SELECT url, title, image, domain FROM pages
+            WHERE image != '' AND ({like})
+            ORDER BY rank DESC LIMIT 40
+        """, params).fetchall()
+    finally:
+        conn.close()
+    return jsonify({"results": [
+        {"url": r[0], "title": r[1], "image": r[2], "domain": r[3]}
+        for r in rows]})
+
+# ===== PART 54 KHATAM =====
+# ===== PART 55/80 - Video Search =====
+VIDEO_SITES = ('youtube.com', 'youtu.be', 'vimeo.com',
+               'dailymotion.com', 'instagram.com/reel')
+
+@app.route('/api/videos')
+def api_videos():
+    q = (request.args.get('q') or '').strip()
+    if not q:
+        return jsonify({"results": []})
+    words = [w for w in q.lower().split() if len(w) > 2]
+    if not words:
+        return jsonify({"results": []})
+    like = ' AND '.join(["title LIKE ?"] * len(words))
+    params = [f'%{w}%' for w in words]
+    sites = ' OR '.join(["url LIKE ?"] * len(VIDEO_SITES))
+    params += [f'%{s}%' for s in VIDEO_SITES]
+    conn = get_db()
+    try:
+        rows = conn.execute(f"""
+            SELECT url, title, description, image, domain FROM pages
+            WHERE ({like}) AND ({sites})
+            ORDER BY rank DESC LIMIT 30
+        """, params).fetchall()
+    finally:
+        conn.close()
+    return jsonify({"results": [
+        {"url": r[0], "title": r[1], "description": r[2],
+         "image": r[3], "domain": r[4]} for r in rows]})
+
+# ===== PART 55 KHATAM =====
+# ===== PART 56/80 - News Search =====
+@app.route('/api/news-search')
+def api_news_search():
+    q = (request.args.get('q') or '').strip()
+    conn = get_db()
+    try:
+        if q:
+            words = [w for w in q.lower().split() if len(w) > 2]
+            like = ' AND '.join(["(title LIKE ? OR description LIKE ?)"] * len(words))
+            params = []
+            for w in words:
+                params += [f'%{w}%', f'%{w}%']
+            rows = conn.execute(f"""
+                SELECT url, title, description, image, domain, crawled_at
+                FROM pages WHERE is_news=1 AND ({like})
+                ORDER BY crawled_at DESC LIMIT 30
+            """, params).fetchall() if words else []
+        else:
+            rows = conn.execute("""
+                SELECT url, title, description, image, domain, crawled_at
+                FROM pages WHERE is_news=1
+                ORDER BY crawled_at DESC LIMIT 30
+            """).fetchall()
+    finally:
+        conn.close()
+    return jsonify({"results": [
+        {"url": r[0], "title": r[1], "description": r[2],
+         "image": r[3], "domain": r[4], "at": r[5]} for r in rows]})
+
+# ===== PART 56 KHATAM =====
+# ===== PART 57/80 - Instant Answer =====
+@app.route('/api/answer')
+def api_answer():
+    try:
+        q = (request.args.get('q') or '').strip().lower()
+        if not q:
+            return jsonify({"answer": None})
+        if q in ('time', 'samay', 'kitne baje'):
+            return jsonify({"answer": time.strftime('%I:%M %p')})
+        if q in ('date', 'tarikh', 'aaj ki date'):
+            return jsonify({"answer": time.strftime('%d %B %Y')})
+        if all(c in '0123456789+-*/(). ' for c in q) and any(c in '+-*/' for c in q):
+            val = eval(q, {"__builtins__": {}}, {})
+            return jsonify({"answer": f"{q} = {val}"})
+        return jsonify({"answer": None})
+    except Exception:
+        return jsonify({"answer": None})
+
+# ===== PART 57 KHATAM =====
+# ===== PART 58/80 - Weather =====
+@app.route('/api/weather')
+def api_weather():
+    try:
+        city = (request.args.get('city') or 'Jamshedpur').strip()
+        r = requests.get(f'https://wttr.in/{city}?format=j1', timeout=8)
+        data = r.json()
+        now = data['current_condition'][0]
+        return jsonify({
+            "city": city,
+            "temp": now.get('temp_C'),
+            "feels": now.get('FeelsLikeC'),
+            "desc": now['weatherDesc'][0]['value'],
+            "humidity": now.get('humidity')
+        })
+    except Exception:
+        return jsonify({"error": "mausam nahi mila"}), 200
+
+# ===== PART 58 KHATAM =====
+# ===== PART 59/80 - Fallback Search =====
+def fallback_search(q, limit=10):
+    try:
+        r = requests.get('https://html.duckduckgo.com/html/',
+                         params={'q': q}, timeout=8,
+                         headers={'User-Agent': 'Mozilla/5.0'})
+        soup = BeautifulSoup(r.text, 'html.parser')
+        out = []
+        for a in soup.select('.result__a')[:limit]:
+            url = clean_url(a.get('href', ''))
+            if not url:
+                continue
+            out.append({
+                'url': url, 'title': a.get_text(strip=True),
+                'description': '', 'domain': get_domain(url),
+                'favicon': get_favicon(url), 'image': ''
+            })
+        return out
+    except Exception:
+        return []
+
+# ===== PART 59 KHATAM =====
+# ===== PART 60/80 - Smart Search =====
+def smart_search(q, limit=20):
+    try:
+        q = fix_spelling(q.strip())
+        results = search_pages(q, limit=limit)
+        seen = {r['url'] for r in results}
+        if len(results) < 5:
+            for r in fallback_search(q):
+                if r['url'] not in seen:
+                    results.append(r)
+                    seen.add(r['url'])
+        return results[:limit]
+    except Exception:
+        try:
+            return search_pages(q, limit=limit)
+        except Exception:
+            return []
+
+# ===== PART 60 KHATAM =====
+# ===== PART 61/80 - Search API V2 =====
+@app.route('/api/search2')
+def api_search2():
+    try:
+        q = (request.args.get('q') or '').strip()
+        page = max(1, int(request.args.get('page', 1)))
+        if not q:
+            return jsonify({"results": [], "query": q})
+        try:
+            log_search(q)
+        except Exception:
+            pass
+        all_results = smart_search(q, limit=100)
+        start = (page - 1) * 10
+        return jsonify({
+            "query": q, "page": page,
+            "total": len(all_results),
+            "results": all_results[start:start + 10]
+        })
+    except Exception:
+        return jsonify({"results": [], "query": ""})
+
+# ===== PART 61 KHATAM =====
+# ===== PART 62/80 - Related =====
+@app.route('/api/related')
+def api_related():
+    try:
+        q = (request.args.get('q') or '').strip().lower()
+        if not q:
+            return jsonify({"related": []})
+        first = q.split()[0]
+        conn = get_db()
+        try:
+            rows = conn.execute("""
+                SELECT query, COUNT(*) c FROM searches
+                WHERE query LIKE ? AND query != ?
+                GROUP BY query ORDER BY c DESC LIMIT 8
+            """, (f'%{first}%', q)).fetchall()
+        finally:
+            conn.close()
+        return jsonify({"related": [r[0] for r in rows]})
+    except Exception:
+        return jsonify({"related": []})
+
+# ===== PART 62 KHATAM =====
+# ===== PART 63/80 - Cache =====
+_cache = {}
+
+def cache_get(key):
+    try:
+        item = _cache.get(key)
+        if item and time.time() - item[0] < 300:
+            return item[1]
+    except Exception:
+        pass
+    return None
+
+def cache_set(key, value):
+    try:
+        if len(_cache) > 500:
+            _cache.clear()
+        _cache[key] = (time.time(), value)
+    except Exception:
+        pass
+
+# ===== PART 63 KHATAM =====
+# ===== PART 64/80 - Preview =====
+@app.route('/api/preview')
+def api_preview():
+    try:
+        url = (request.args.get('url') or '').strip()
+        if not url:
+            return jsonify({"error": "url do"})
+        conn = get_db()
+        try:
+            row = conn.execute("""
+                SELECT url, title, description, content, image, domain
+                FROM pages WHERE url=?
+            """, (url,)).fetchone()
+        finally:
+            conn.close()
+        if not row:
+            return jsonify({"error": "page nahi mila"})
+        return jsonify({
+            "url": row[0], "title": row[1], "description": row[2],
+            "content": (row[3] or '')[:2000],
+            "image": row[4], "domain": row[5]
+        })
+    except Exception:
+        return jsonify({"error": "kuch gadbad"})
+
+# ===== PART 64 KHATAM =====
+# ===== PART 65/80 - Bookmarks Table =====
+def ensure_bookmarks():
+    try:
+        conn = get_db()
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS bookmarks (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_key TEXT, url TEXT, title TEXT,
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(user_key, url)
+            )""")
+        conn.commit()
+        conn.close()
+    except Exception:
+        pass
+
+ensure_bookmarks()
+
+@app.route('/api/bookmark', methods=['GET', 'POST', 'DELETE'])
+def api_bookmark():
+    try:
+        key = request.headers.get('X-User-Key', 'guest')
+        conn = get_db()
+        try:
+            if request.method == 'POST':
+                d = request.get_json(silent=True) or {}
+                conn.execute(
+                    "INSERT OR IGNORE INTO bookmarks (user_key,url,title) VALUES (?,?,?)",
+                    (key, d.get('url',''), d.get('title','')))
+                conn.commit()
+                return jsonify({"ok": True})
+            if request.method == 'DELETE':
+                d = request.get_json(silent=True) or {}
+                conn.execute("DELETE FROM bookmarks WHERE user_key=? AND url=?",
+                             (key, d.get('url','')))
+                conn.commit()
+                return jsonify({"ok": True})
+            rows = conn.execute(
+                "SELECT url, title FROM bookmarks WHERE user_key=? ORDER BY id DESC",
+                (key,)).fetchall()
+            return jsonify({"bookmarks": [
+                {"url": r[0], "title": r[1]} for r in rows]})
+        finally:
+            conn.close()
+    except Exception:
+        return jsonify({"bookmarks": []})
+
+# ===== PART 65 KHATAM =====
+# ===== PART 66/80 - History =====
+def ensure_history():
+    try:
+        conn = get_db()
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_key TEXT, query TEXT,
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP
+            )""")
+        conn.commit()
+        conn.close()
+    except Exception:
+        pass
+
+ensure_history()
+
+@app.route('/api/history', methods=['GET', 'POST', 'DELETE'])
+def api_history():
+    try:
+        key = request.headers.get('X-User-Key', 'guest')
+        conn = get_db()
+        try:
+            if request.method == 'POST':
+                d = request.get_json(silent=True) or {}
+                if d.get('query'):
+                    conn.execute(
+                        "INSERT INTO history (user_key,query) VALUES (?,?)",
+                        (key, d['query']))
+                    conn.commit()
+                return jsonify({"ok": True})
+            if request.method == 'DELETE':
+                conn.execute("DELETE FROM history WHERE user_key=?", (key,))
+                conn.commit()
+                return jsonify({"ok": True})
+            rows = conn.execute("""
+                SELECT query, MAX(created_at) FROM history
+                WHERE user_key=? GROUP BY query
+                ORDER BY MAX(id) DESC LIMIT 20
+            """, (key,)).fetchall()
+            return jsonify({"history": [r[0] for r in rows]})
+        finally:
+            conn.close()
+    except Exception:
+        return jsonify({"history": []})
+
+# ===== PART 66 KHATAM =====
+# ===== PART 67/80 - Settings =====
+@app.route('/api/settings', methods=['GET', 'POST'])
+def api_settings():
+    try:
+        key = request.headers.get('X-User-Key', 'guest')
+        conn = get_db()
+        conn.execute("""CREATE TABLE IF NOT EXISTS settings (
+            user_key TEXT PRIMARY KEY, theme TEXT DEFAULT 'light',
+            lang TEXT DEFAULT 'en')""")
+        if request.method == 'POST':
+            d = request.get_json(silent=True) or {}
+            conn.execute("""INSERT INTO settings (user_key,theme,lang)
+                VALUES (?,?,?) ON CONFLICT(user_key) DO UPDATE
+                SET theme=excluded.theme, lang=excluded.lang""",
+                (key, d.get('theme','light'), d.get('lang','en')))
+            conn.commit()
+            conn.close()
+            return jsonify({"ok": True})
+        row = conn.execute(
+            "SELECT theme, lang FROM settings WHERE user_key=?",
+            (key,)).fetchone()
+        conn.close()
+        return jsonify({"theme": row[0] if row else 'light',
+                        "lang": row[1] if row else 'en'})
+    except Exception:
+        return jsonify({"theme": "light", "lang": "en"})
+
+# ===== PART 67 KHATAM =====
+# ===== PART 68/80 - Feedback =====
+@app.route('/api/feedback', methods=['POST', 'GET'])
+def api_feedback():
+    try:
+        conn = get_db()
+        conn.execute("""CREATE TABLE IF NOT EXISTS feedback (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            message TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)""")
+        if request.method == 'POST':
+            d = request.get_json(silent=True) or {}
+            msg = (d.get('message') or '').strip()[:500]
+            if msg:
+                conn.execute("INSERT INTO feedback (message) VALUES (?)", (msg,))
+                conn.commit()
+            conn.close()
+            return jsonify({"ok": True})
+        if not is_admin():
+            conn.close()
+            return jsonify({"error": "password chahiye"}), 401
+        rows = conn.execute(
+            "SELECT message, created_at FROM feedback ORDER BY id DESC LIMIT 50"
+        ).fetchall()
+        conn.close()
+        return jsonify({"feedback": [
+            {"message": r[0], "at": r[1]} for r in rows]})
+    except Exception:
+        return jsonify({"ok": False})
+
+# ===== PART 68 KHATAM =====
+# ===== PART 69/80 - Submit Site =====
+@app.route('/api/submit', methods=['POST'])
+def api_submit():
+    try:
+        d = request.get_json(silent=True) or {}
+        url = clean_url((d.get('url') or '').strip())
+        if not url or not is_allowed(url):
+            return jsonify({"ok": False, "error": "sahi link do"})
+        push_queue(url, depth=0)
+        if not crawler_running:
+            start_crawler()
+        return jsonify({"ok": True,
+                        "message": "mil gaya, jald search me aayega"})
+    except Exception:
+        return jsonify({"ok": False, "error": "phir try karo"})
+
+# ===== PART 69 KHATAM =====
+# ===== PART 70-72 MIX - Trending + Stats + Robots =====
+@app.route('/api/trending')
+def api_trending():
+    try:
+        conn = get_db()
+        rows = conn.execute("""
+            SELECT query, COUNT(*) c FROM history
+            GROUP BY LOWER(query) ORDER BY c DESC LIMIT 10
+        """).fetchall()
+        conn.close()
+        return jsonify({"trending": [r[0] for r in rows]})
+    except Exception:
+        return jsonify({"trending": []})
+
+@app.route('/api/stats')
+def api_stats():
+    try:
+        conn = get_db()
+        pages = conn.execute("SELECT COUNT(*) FROM pages").fetchone()[0]
+        queue = conn.execute("SELECT COUNT(*) FROM queue WHERE done=0").fetchone()[0]
+        searches = conn.execute("SELECT COUNT(*) FROM history").fetchone()[0]
+        conn.close()
+        return jsonify({"pages": pages, "queue": queue,
+                        "searches": searches, "crawling": crawler_running})
+    except Exception:
+        return jsonify({"pages": 0, "queue": 0, "searches": 0})
+
+@app.route('/robots.txt')
+def robots_txt():
+    return Response("User-agent: *\nAllow: /\n", mimetype='text/plain')
+
+@app.route('/sitemap.xml')
+def sitemap_xml():
+    try:
+        conn = get_db()
+        rows = conn.execute(
+            "SELECT url FROM pages ORDER BY id DESC LIMIT 500").fetchall()
+        conn.close()
+        items = "".join(f"<url><loc>{r[0]}</loc></url>" for r in rows)
+        xml = f'<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{items}</urlset>'
+        return Response(xml, mimetype='application/xml')
+    except Exception:
+        return Response("", mimetype='application/xml')
+# ===== PART 70-72 MIX KHATAM =====
+# ===== PART 73-75 MIX - Lucky + Recent + Share =====
+@app.route('/api/lucky')
+def api_lucky():
+    try:
+        q = (request.args.get('q') or '').strip()
+        conn = get_db()
+        if q:
+            row = conn.execute("""
+                SELECT url, title FROM pages
+                WHERE title LIKE ? OR content LIKE ?
+                ORDER BY id DESC LIMIT 1
+            """, (f"%{q}%", f"%{q}%")).fetchone()
+        else:
+            row = conn.execute(
+                "SELECT url, title FROM pages ORDER BY RANDOM() LIMIT 1"
+            ).fetchone()
+        conn.close()
+        if row:
+            return jsonify({"url": row[0], "title": row[1]})
+        return jsonify({"url": "", "title": ""})
+    except Exception:
+        return jsonify({"url": "", "title": ""})
+
+@app.route('/api/recent')
+def api_recent():
+    try:
+        conn = get_db()
+        rows = conn.execute("""
+            SELECT url, title FROM pages
+            ORDER BY id DESC LIMIT 20
+        """).fetchall()
+        conn.close()
+        return jsonify({"recent": [
+            {"url": r[0], "title": r[1]} for r in rows]})
+    except Exception:
+        return jsonify({"recent": []})
+
+@app.route('/api/share')
+def api_share():
+    try:
+        q = (request.args.get('q') or '').strip()
+        base = request.host_url.rstrip('/')
+        link = f"{base}/?q={q}" if q else base
+        return jsonify({"link": link,
+                        "text": f"Robber pe dekho: {q} {link}"})
+    except Exception:
+        return jsonify({"link": "", "text": ""})
+# ===== PART 73-75 MIX KHATAM =====
+# ===== PART 76-78 MIX - Health + Top Sites + Recrawl =====
+@app.route('/api/health')
+def api_health():
+    try:
+        conn = get_db()
+        conn.execute("SELECT 1")
+        conn.close()
+        return jsonify({"ok": True, "crawling": crawler_running})
+    except Exception:
+        return jsonify({"ok": False}), 500
+
+@app.route('/api/topsites')
+def api_topsites():
+    try:
+        conn = get_db()
+        rows = conn.execute("SELECT url FROM pages").fetchall()
+        conn.close()
+        from collections import Counter
+        from urllib.parse import urlparse
+        c = Counter(urlparse(r[0]).netloc for r in rows if r[0])
+        return jsonify({"sites": [
+            {"domain": d, "pages": n} for d, n in c.most_common(10)]})
+    except Exception:
+        return jsonify({"sites": []})
+
+@app.route('/api/recrawl', methods=['POST'])
+def api_recrawl():
+    try:
+        if not is_admin():
+            return jsonify({"error": "password chahiye"}), 401
+        d = request.get_json(silent=True) or {}
+        url = clean_url((d.get('url') or '').strip())
+        if url:
+            push_queue(url, depth=0)
+        if not crawler_running:
+            start_crawler()
+        return jsonify({"ok": True})
+    except Exception:
+        return jsonify({"ok": False})
+# ===== PART 76-78 MIX KHATAM =====
+# ===== PART 79-80 MIX - Error Page + Final Start =====
+@app.errorhandler(404)
+def not_found(e):
+    if request.path.startswith('/api/'):
+        return jsonify({"error": "nahi mila"}), 404
+    return redirect('/')
+
+@app.errorhandler(500)
+def server_error(e):
+    if request.path.startswith('/api/'):
+        return jsonify({"error": "kuch gadbad hui, phir try karo"}), 500
+    return redirect('/')
+
+@app.route('/api/about')
+def api_about():
+    return jsonify({
+        "name": "Robber",
+        "version": "1.0",
+        "parts": "80/80 complete"
+    })
+
+def final_init():
+    try:
+        ensure_bookmarks()
+        ensure_history()
+        print("Robber ready hai bhai, 80/80 complete")
+    except Exception:
+        pass
+
+final_init()
+# ===== PART 79-80 MIX KHATAM - ROBBER COMPLETE =====
 
 if __name__ == '__main__':
     app.run(host='0.0.0.0', port=int(os.environ.get("PORT", 5000)), threaded=True)

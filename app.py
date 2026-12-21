@@ -1,0 +1,444 @@
+# app.py - ROBBER - By Abhishek Pal - Elexara Labs
+from flask import Flask,request,jsonify,send_file,Response,redirect
+from flask_cors import CORS
+import sqlite3,requests,re,os,urllib.parse,math,time,threading,json,random,gzip
+from datetime import datetime,date,timedelta
+from collections import Counter,deque
+import xml.etree.ElementTree as ET
+app=Flask(__name__);CORS(app)
+BASE=os.path.dirname(os.path.abspath(__file__))
+DB=os.path.join(os.environ.get("DATA_DIR",BASE),"robber.db")
+ROBOTS=100
+frontier=deque();visited=set();crawler_running=False
+frontier_lock=threading.Lock()
+known_domains=set()
+domain_lock={}
+domain_time={}
+stats_live={"robot_abhi":"","last_active":""}
+def note_new_site(url):
+ d=urllib.parse.urlparse(url).netloc
+ if d and d not in known_domains:
+  known_domains.add(d)
+  print("Nayi site mili:",d,"Total site:",len(known_domains))
+def get_db():
+ c=sqlite3.connect(DB,timeout=30,check_same_thread=False)
+ c.execute("PRAGMA journal_mode=WAL;")
+ c.execute("""CREATE TABLE IF NOT EXISTS pages(id INTEGER PRIMARY KEY AUTOINCREMENT,title TEXT,url TEXT UNIQUE,text TEXT,created_at TEXT,thumbnail TEXT DEFAULT '',photos TEXT DEFAULT '',videos TEXT DEFAULT '',pagerank REAL DEFAULT 0.15)""")
+ c.execute("CREATE TABLE IF NOT EXISTS index_table(word TEXT,page_id INTEGER,count INTEGER,in_title INTEGER DEFAULT 0)")
+ c.execute("CREATE INDEX IF NOT EXISTS idx_word ON index_table(word)")
+ c.execute("CREATE TABLE IF NOT EXISTS search_log(id INTEGER PRIMARY KEY AUTOINCREMENT,query TEXT,results INTEGER,created_at TEXT)")
+ c.execute("CREATE TABLE IF NOT EXISTS frontier_table(url TEXT UNIQUE,added_at TEXT)")
+ c.execute("CREATE TABLE IF NOT EXISTS daily_stats(day TEXT PRIMARY KEY,crawled INTEGER DEFAULT 0,last_url TEXT)")
+ c.commit();return c
+SEED_DOMAINS="bbc.com ndtv.com thehindu.com indianexpress.com hindustantimes.com aajtak.in amarujala.com bhaskar.com jagran.com livehindustan.com cnn.com reuters.com aljazeera.com news18.com abplive.com indiatv.in patrika.com wikihow.com britannica.com khanacademy.org geeksforgeeks.org w3schools.com stackoverflow.com github.com medium.com quora.com reddit.com techcrunch.com theverge.com gadgets360.com gsmarena.com 91mobiles.com cricbuzz.com espncricinfo.com icc-cricket.com fifa.com olympics.com moneycontrol.com bseindia.com nseindia.com forbes.com livemint.com nasa.gov isro.gov.in nature.com who.int pib.gov.in irctc.co.in amazon.in flipkart.com zomato.com swiggy.com naukri.com imdb.com ted.com coursera.org healthline.com carwale.com pinterest.com unsplash.com pexels.com weather.com bookmyshow.com spotify.com sarkariresult.com freejobalert.com unacademy.com byjus.com theprint.in scroll.in firstpost.com deccanherald.com outlookindia.com youtube.com".split()
+SEED_URLS=["https://en.wikipedia.org/wiki/Main_Page","https://hi.wikipedia.org/wiki/Main_Page","https://timesofindia.indiatimes.com","https://zeenews.india.com"]+["https://www."+d for d in SEED_DOMAINS]
+SEED_URLS=list(dict.fromkeys(SEED_URLS))
+HDR={"User-Agent":"Mozilla/5.0 (compatible; RobberBot/1.0; By Abhishek Pal)"}
+def sitemaps_from_robots(site):
+ base=f"{urllib.parse.urlparse(site).scheme}://{urllib.parse.urlparse(site).netloc}";found=[]
+ try:
+  r=requests.get(base+"/robots.txt",timeout=8,headers=HDR)
+  if r.status_code==200:
+   for line in r.text.splitlines():
+    if line.lower().strip().startswith("sitemap:"):
+     sm=line.split(":",1)[1].strip()
+     if sm:found.append(sm)
+ except:pass
+ return found or [base+"/sitemap.xml"]
+def fetch_sitemap(sm,depth=0):
+ if depth>2:return
+ try:
+  r=requests.get(sm,timeout=20,headers=HDR)
+  if r.status_code!=200:return
+  content=gzip.decompress(r.content) if r.content[:2]==b'\x1f\x8b' else r.content
+  for u in re.findall(r'<loc>(https?://[^<]+)</loc>',content.decode('utf-8',errors='ignore')):
+   u=u.strip()
+   if u.endswith(".xml"):threading.Thread(target=fetch_sitemap,args=(u,depth+1),daemon=True).start()
+   elif u not in visited and len(frontier)<50000:
+    with frontier_lock:frontier.append(u)
+    note_new_site(u)
+ except Exception as e:print("Sitemap Error:",e)
+STOP={"the","is","are","and","or","a","an","in","on","at","to","of","for","with","by","ka","ki","ke","me","mai","ko","se","par","aur","hai"}
+def strip_tags(s):return re.sub(r'\s+',' ',re.sub(r'<[^>]+>',' ',s or '')).strip()
+def indexer(pid,title,text):
+ conn=get_db()
+ try:
+  conn.execute("DELETE FROM index_table WHERE page_id=?",(pid,))
+  tw=set(re.findall(r'\w+',(title or "").lower()))
+  words=[w for w in re.findall(r'\w+',(text or "").lower()) if len(w)>2 and w not in STOP]
+  for word,cnt in Counter(words).items():
+   conn.execute("INSERT INTO index_table VALUES (?,?,?,?)",(word,pid,cnt,1 if word in tw else 0))
+  conn.commit()
+ finally:conn.close()
+def crawl_page(url):
+ try:
+  if url.endswith(".xml"):return None
+  r=requests.get(url,timeout=15,headers=HDR)
+  if r.status_code!=200:return None
+  html=r.text
+  if ("instagram.com" in url or "facebook.com" in url) and ("login" in r.url.lower() or "Log in" in html[:3000] and "og:title" not in html):
+   return None
+  m=re.search(r'<title>(.*?)</title>',html,re.I|re.S)
+  og=re.search(r'property=["\']og:title["\'] content=["\']([^"\']+)["\']',html)
+  title=strip_tags(og.group(1) if og else (m.group(1) if m else url))[:200]
+  base=f"{urllib.parse.urlparse(url).scheme}://{urllib.parse.urlparse(url).netloc}"
+  photos=[]
+  for im in re.findall(r'property=["\']og:image["\'] content=["\']([^"\']+)["\']',html)+re.findall(r'<img[^>]+src=["\']([^"\']+)["\']',html):
+   if any(x in im.lower() for x in [".svg","logo","icon","pixel","blank"]):continue
+   if im.startswith("//"):im="https:"+im
+   elif im.startswith("/"):im=base+im
+   if im.startswith("http") and im not in photos:photos.append(im)
+   if len(photos)>=10:break
+  videos=[]
+  for y in re.findall(r'youtube\.com/(?:embed/|watch\?v=)([A-Za-z0-9_-]{6,})',html)+re.findall(r'youtu\.be/([A-Za-z0-9_-]{6,})',html):
+   v=f"https://www.youtube.com/watch?v={y}"
+   if v not in videos:videos.append(v)
+  for v in re.findall(r'https?://(?:www\.)?(?:instagram\.com/(?:reel|p)/[A-Za-z0-9_-]+|facebook\.com/[^"\']+/videos/\d+|fb\.watch/[A-Za-z0-9_-]+)',html):
+   if v not in videos:videos.append(v)
+  if any(s in url for s in ["youtube.com/watch","youtu.be/","instagram.com/reel","instagram.com/p/","facebook.com"]):
+   if url not in videos:videos.insert(0,url)
+  videos=videos[:5]
+  text=re.sub(r'<script.*?</script>',' ',html,flags=re.S|re.I)
+  text=re.sub(r'<style.*?</style>',' ',text,flags=re.S|re.I)
+  text=strip_tags(text)[:10000]
+  if len(text)<100:text=title+" "+url
+  links=[]
+  for full in re.findall(r'href=["\'](https?://[^"\']+)["\']',html):
+   if any(x in full.lower() for x in [".jpg",".png",".pdf",".css",".js",".svg",".mp4",".xml",".zip"]):continue
+   if "google.com/search" in full:continue
+   full=full.split("#")[0]
+   if len(full)<300 and full not in links:links.append(full)
+   if len(links)>=200:break
+  random.shuffle(links)
+  return {"title":title,"url":url,"text":text,"links":links[:100],"photos":photos,"videos":videos,"thumbnail":photos[0] if photos else ""}
+ except Exception as e:
+  print("Crawler Error:",e);return None
+def add_page(url):
+ if url in visited:return None
+ visited.add(url);data=crawl_page(url)
+ if not data:
+  visited.discard(url);return None
+ now=datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+ stats_live.update({"robot_abhi":url,"last_active":now})
+ conn=get_db()
+ try:
+  conn.execute("INSERT OR REPLACE INTO pages(title,url,text,created_at,thumbnail,photos,videos) VALUES (?,?,?,?,?,?,?)",(data["title"],url,data["text"],now,data["thumbnail"],json.dumps(data["photos"]),json.dumps(data["videos"])))
+  pid=conn.execute("SELECT id FROM pages WHERE url=?",(url,)).fetchone()[0]
+  conn.execute("INSERT INTO daily_stats VALUES (?,?,?) ON CONFLICT(day) DO UPDATE SET crawled=crawled+1,last_url=excluded.last_url",(date.today().isoformat(),1,url))
+  for link in data["links"]:
+   note_new_site(link)
+   if link not in visited and len(frontier)<50000:
+    with frontier_lock:frontier.append(link)
+    conn.execute("INSERT OR IGNORE INTO frontier_table VALUES (?,?)",(link,now))
+  conn.execute("DELETE FROM frontier_table WHERE url=?",(url,));conn.commit()
+ finally:conn.close()
+ indexer(pid,data["title"],data["title"]+" "+data["text"])
+ return {"id":pid,"title":data["title"],"url":url}
+def robot_worker():
+ while True:
+  url=None
+  with frontier_lock:
+   for i,u in enumerate(list(frontier)[:500]):
+    d=urllib.parse.urlparse(u).netloc
+    if d not in domain_lock and time.time()-domain_time.get(d,0)>1:
+     url=u;del frontier[i];domain_lock[d]=1;break
+  if not url:
+   time.sleep(0.5);continue
+  d=urllib.parse.urlparse(url).netloc
+  try:
+   if url not in visited:add_page(url)
+  except Exception as e:print("Loop Error:",e)
+  finally:
+   domain_time[d]=time.time()
+   domain_lock.pop(d,None)
+def crawler_loop():
+ global crawler_running;crawler_running=True
+ print("ROBBER CRAWLER START, SEED:",len(SEED_URLS),"ROBOT:",ROBOTS)
+ conn=get_db()
+ for (u,) in conn.execute("SELECT url FROM pages").fetchall():visited.add(u)
+ for (u,) in conn.execute("SELECT url FROM frontier_table LIMIT 10000").fetchall():
+  if u not in visited:frontier.append(u)
+ conn.close()
+ for seed in SEED_URLS:
+  note_new_site(seed)
+  if seed not in visited:frontier.append(seed)
+ for d in SEED_DOMAINS[:10]:
+  for sm in sitemaps_from_robots("https://www."+d):
+   threading.Thread(target=fetch_sitemap,args=(sm,0),daemon=True).start()
+ for i in range(ROBOTS):
+  threading.Thread(target=robot_worker,daemon=True).start()
+threading.Thread(target=lambda:(time.sleep(5),crawler_loop()),daemon=True).start()
+HINGLISH={"kya hai":"","kaise":"how","kab":"when","kahan":"where","kaun":"who","kyu":"why","kyun":"why","roshni":"light","bijli":"electricity","paani":"water","ped":"plant","prithvi":"earth","chand":"moon","suraj":"sun","sona":"gold","mausam":"weather","khabar":"news","daam":"price","batao":"","kya":"","hai":"","ka":"","ki":"","ke":"","me":"","mai":"","ko":"","se":"","par":"","bhai":""}
+SYN={"suraj":["sun","light"],"sun":["suraj"],"chand":["moon"],"moon":["chand"],"paani":["water"],"water":["paani"],"bijli":["electricity"],"gold":["sona"],"sona":["gold"],"cricket":["ipl","match"],"news":["khabar"],"weather":["mausam"],"owner":["abhishek","pal","founder"],"abhishek":["owner","founder"]}
+def clean_query(q):
+ q=q.lower().strip()
+ for ph,rep in HINGLISH.items():
+  if " " in ph:q=q.replace(ph," "+rep+" ")
+ out=[]
+ for w in re.findall(r'\w+',q):
+  if w in HINGLISH:
+   if HINGLISH[w]:out.append(HINGLISH[w])
+  else:out.append(w)
+ return " ".join(out) if out else q
+def expand(words):
+ out=list(words)
+ for w in words:out.extend(SYN.get(w,[]))
+ return list(set(out))
+def snippet_of(text,words):
+ low=(text or "").lower()
+ for w in words:
+  i=low.find(w)
+  if i!=-1:return text[max(0,i-150):i+550]
+ return (text or "")[:650]
+def engine_search(q,page=1,top_k=10):
+ cq=clean_query(q);words=[w for w in re.findall(r'\w+',cq) if len(w)>2]
+ if not words:return [],cq,0,None
+ exp=expand(words);conn=get_db();scores={}
+ try:
+  total=conn.execute("SELECT COUNT(*) FROM pages").fetchone()[0] or 1
+  for word in exp:
+   df=conn.execute("SELECT COUNT(DISTINCT page_id) FROM index_table WHERE word=?",(word,)).fetchone()[0] or 1
+   idf=math.log(1+(total-df+0.5)/(df+0.5))
+   for pid,cnt,in_title in conn.execute("SELECT page_id,count,in_title FROM index_table WHERE word=?",(word,)).fetchall():
+    s=idf*((cnt*2.5)/(cnt+1.5))*100
+    if in_title:s+=200
+    if word not in words:s*=0.5
+    scores[pid]=scores.get(pid,0)+s
+  total_found=len(scores);ranked=sorted(scores.items(),key=lambda x:x[1],reverse=True)
+  pids=[p for p,_ in ranked[(page-1)*top_k:page*top_k]];results=[];knowledge=None
+  for pid in pids:
+   row=conn.execute("SELECT title,url,text,created_at,thumbnail,photos,videos,pagerank FROM pages WHERE id=?",(pid,)).fetchone()
+   if not row:continue
+   title,url,text,created,thumb,photos_j,videos_j,pr=row
+   try:photos=json.loads(photos_j) if photos_j else []
+   except:photos=[]
+   try:videos=json.loads(videos_j) if videos_j else []
+   except:videos=[]
+   domain=urllib.parse.urlparse(url).netloc if url.startswith("http") else url
+   score=scores[pid]+(pr or 0.15)*500
+   if cq in ((title or "")+" "+(text or "")).lower():score+=1000
+   photo=thumb or (photos[0] if photos else "")
+   item={"title":title,"url":url,"domain":domain,"displayLink":domain,"favicon":f"https://www.google.com/s2/favicons?domain={domain}&sz=32","snippet":snippet_of(text,words),"score":round(score,2),"photo":photo,"thumbnail":photo,"photos":photos,"videos":videos,"created_at":created}
+   if knowledge is None:knowledge={"title":title,"subtitle":domain,"description":(text or "")[:500],"image":photo,"url":url,"domain":domain}
+   results.append(item)
+  results=sorted(results,key=lambda x:x["score"],reverse=True)
+  return results,cq,total_found,knowledge
+ finally:conn.close()
+@app.route('/api/search')
+def search():
+ q=(request.args.get('q') or request.args.get('query') or '').strip()
+ if not q:return jsonify({"error":"Kuch likho!","results":[]})
+ try:page=max(1,int(request.args.get('page',1)))
+ except:page=1
+ t0=time.time();results,cq,total,knowledge=engine_search(q,page)
+ if len(results)<3:
+  try:
+   r=requests.get("https://en.wikipedia.org/w/api.php",params={"action":"query","list":"search","srsearch":q,"srlimit":8,"format":"json"},timeout=10,headers=HDR)
+   for it in r.json().get("query",{}).get("search",[]):
+    url="https://en.wikipedia.org/wiki/"+urllib.parse.quote(it["title"].replace(" ","_"))
+    results.append({"title":it["title"],"url":url,"domain":"en.wikipedia.org","snippet":strip_tags(it.get("snippet","")),"photo":"","thumbnail":"","photos":[],"videos":[]})
+    if url not in visited:
+     with frontier_lock:frontier.append(url)
+   total=max(total,len(results))
+   if not knowledge and results:knowledge={"title":results[0]["title"],"subtitle":"en.wikipedia.org","description":results[0]["snippet"],"image":"","url":results[0]["url"],"domain":"en.wikipedia.org"}
+  except:pass
+ try:
+  conn=get_db();conn.execute("INSERT INTO search_log VALUES (NULL,?,?,?)",(q,len(results),str(datetime.now())));conn.commit();conn.close()
+ except:pass
+ return jsonify({"query":q,"clean_query":cq,"page":page,"total_found":total,"total_pages":math.ceil(total/10) if total else 1,"search_time":round(time.time()-t0,2),"knowledge_panel":knowledge,"items":results,"results":results,"answer":results[0]["snippet"] if results else "Crawler ghum raha hai!","source":"ROBBER","did_you_mean":did_you_mean(q),"instant":instant_answer(q)})
+_news={"time":0,"items":[]}
+def fetch_today_news():
+ if time.time()-_news["time"]<1800 and _news["items"]:return _news["items"]
+ items=[]
+ try:
+  r=requests.get("https://news.google.com/rss?hl=hi&gl=IN&ceid=IN:hi",timeout=15,headers=HDR)
+  root=ET.fromstring(r.content)
+  for it in root.findall(".//item")[:15]:
+   title=it.findtext("title") or "";link=it.findtext("link") or "";pub=it.findtext("pubDate") or ""
+   items.append({"title":title,"url":link,"snippet":pub,"photo":"","thumbnail":"","created_at":pub,"domain":"news.google.com"})
+   if link and link not in visited and len(frontier)<50000:
+    with frontier_lock:frontier.append(link)
+ except Exception as e:print("News Error:",e)
+ if items:_news["time"]=time.time();_news["items"]=items
+ return items
+@app.route('/api/discover')
+def api_discover():
+ items=fetch_today_news();return jsonify({"discover":items,"results":items,"items":items,"date":date.today().isoformat()})
+@app.route('/api/news')
+def api_news():
+ q=(request.args.get('q') or '').strip()
+ if q:
+  rows,cq,total,_=engine_search(q,1,20)
+  return jsonify({"query":q,"results":rows,"items":rows,"total_found":total})
+ items=fetch_today_news();return jsonify({"news":items,"results":items,"items":items})
+@app.route('/api/images')
+def api_images():
+ q=(request.args.get('q') or '').strip()
+ if not q:return jsonify({"query":q,"images":[],"results":[]})
+ results,cq,total,_=engine_search(q,1,20);imgs=[]
+ for r in results:
+  for p in (r.get("photos") or []):
+   imgs.append({"photo":p,"thumbnail":p,"title":r["title"],"url":r["url"],"domain":r.get("domain","")})
+ return jsonify({"query":q,"images":imgs[:20],"results":imgs[:20]})
+@app.route('/api/videos')
+def api_videos():
+ q=(request.args.get('q') or '').strip()
+ if not q:return jsonify({"query":q,"videos":[],"results":[]})
+ results,cq,total,_=engine_search(q,1,20);vids=[];seen=set()
+ for r in results:
+  for v in (r.get("videos") or []):
+   if v in seen:continue
+   seen.add(v)
+   dom=urllib.parse.urlparse(v).netloc
+   vids.append({"title":r["title"],"url":v,"thumbnail":(r.get("photos") or [""])[0],"domain":dom,"snippet":r["snippet"]})
+  if any(s in r["url"] for s in ["youtube.com","youtu.be","vimeo.com","dailymotion.com","instagram.com/reel","facebook.com"]) and r["url"] not in seen:
+   seen.add(r["url"]);vids.append({"title":r["title"],"url":r["url"],"thumbnail":(r.get("photos") or [""])[0],"domain":r.get("domain",""),"snippet":r["snippet"]})
+ return jsonify({"query":q,"videos":vids[:15],"results":vids[:15]})
+_words_cache={"time":0,"words":[]}
+def all_index_words():
+ if time.time()-_words_cache["time"]>600 or not _words_cache["words"]:
+  conn=get_db()
+  try:
+   _words_cache["words"]=[r[0] for r in conn.execute("SELECT DISTINCT word FROM index_table LIMIT 8000").fetchall()]
+   _words_cache["time"]=time.time()
+  finally:conn.close()
+ return _words_cache["words"]
+def did_you_mean(q):
+ try:
+  words=all_index_words()
+  if not words:return ""
+  fixed=[]
+  for w in re.findall(r'\w+',q.lower()):
+   if len(w)<=3 or w in words:fixed.append(w);continue
+   best=w;best_score=0
+   for aw in words:
+    if abs(len(aw)-len(w))>2:continue
+    common=len(set(aw)&set(w))
+    if common>best_score:best_score=common;best=aw
+   fixed.append(best if best_score>=len(w)-1 else w)
+  fq=" ".join(fixed);return fq if fq!=q.lower() else ""
+ except:return ""
+@app.route('/api/spelling')
+def api_spelling():
+ q=(request.args.get('q') or '').strip();return jsonify({"query":q,"did_you_mean":did_you_mean(q)})
+def instant_answer(q):
+ t=q.lower().strip()
+ m=re.search(r'([\d\.]+)\s*(?:ka|of)\s*([\d\.]+)\s*%',t)
+ if m:
+  a,b=float(m.group(1)),float(m.group(2));return {"type":"calculator","title":f"{a} ka {b}%","answer":str(round(a*b/100,2))}
+ if re.fullmatch(r'[\d\.\+\-\*\/\(\) ]+',t) and any(c in t for c in "+-*/"):
+  try:return {"type":"calculator","title":t,"answer":str(round(eval(t,{"__builtins__":{}},{}),4))}
+  except:pass
+ units={("km","mile"):0.621371,("mile","km"):1.60934,("kg","gram"):1000,("gram","kg"):0.001,("meter","feet"):3.28084,("feet","meter"):0.3048,("liter","ml"):1000,("ml","liter"):0.001}
+ m=re.search(r'([\d\.]+)\s*(\w+)\s*(?:to|me|in)\s*(\w+)',t)
+ if m and (m.group(2),m.group(3)) in units:
+  a=float(m.group(1));f=units[(m.group(2),m.group(3))]
+  return {"type":"unit","title":f"{a} {m.group(2)}","answer":f"{round(a*f,4)} {m.group(3)}"}
+ if any(w in t for w in ["aaj ki date","today date","aaj kya date"]):return {"type":"date","title":"Aaj ki Date","answer":date.today().strftime("%d %B %Y")}
+ if any(w in t for w in ["time kya","samay kya","what is time"]):return {"type":"time","title":"Abhi ka Time","answer":datetime.now().strftime("%I:%M %p")}
+ if "robber" in t and any(w in t for w in ["owner","malik","banaya","founder"]):return {"type":"knowledge","title":"ROBBER ke Founder","answer":"Abhishek Pal, Elexara Labs, India"}
+ return None
+@app.route('/api/instant')
+def api_instant():
+ q=(request.args.get('q') or '').strip();return jsonify({"query":q,"instant":instant_answer(q)})
+@app.route('/api/suggest')
+def api_suggest():
+ q=(request.args.get('q') or '').strip().lower()
+ if len(q)<2:return jsonify({"query":q,"suggestions":[]})
+ sug=[];conn=get_db()
+ try:
+  sug=[r[0] for r in conn.execute("SELECT query FROM search_log WHERE query LIKE ? GROUP BY query ORDER BY COUNT(*) DESC LIMIT 6",(q+"%",)).fetchall()]
+  if len(sug)<6:
+   for (w,) in conn.execute("SELECT DISTINCT word FROM index_table WHERE word LIKE ? LIMIT 10",(q+"%",)).fetchall():
+    if w not in sug:sug.append(w)
+    if len(sug)>=8:break
+ finally:conn.close()
+ return jsonify({"query":q,"suggestions":sug[:8]})
+@app.route('/api/trending')
+def api_trending():
+ trends=[];conn=get_db()
+ try:
+  trends=[r[0] for r in conn.execute("SELECT query FROM search_log WHERE created_at>=datetime('now','-1 day') GROUP BY query ORDER BY COUNT(*) DESC LIMIT 10").fetchall()]
+  if len(trends)<10:
+   for (t,) in conn.execute("SELECT title FROM pages WHERE title!='' ORDER BY id DESC LIMIT 30").fetchall():
+    t=t.split(" - ")[0].split(" | ")[0].strip()[:60]
+    if t and t not in trends:trends.append(t)
+    if len(trends)>=10:break
+ finally:conn.close()
+ return jsonify({"trending":trends[:10]})
+@app.route('/api/related')
+def api_related():
+ q=(request.args.get('q') or '').strip()
+ if not q:return jsonify({"query":q,"related":[]})
+ rel=[q+" news",q+" hindi me",q+" kya hai",q+" latest",q+" kaise kare",q+" price",q+" review",q+" wikipedia"]
+ return jsonify({"query":q,"related":rel})
+@app.route('/api/weather')
+def api_weather():
+ city=(request.args.get('city') or 'Delhi').strip()
+ try:
+  geo=requests.get("https://geocoding-api.open-meteo.com/v1/search",params={"name":city,"count":1,"language":"en"},timeout=8,headers=HDR).json()
+  if not geo.get("results"):return jsonify({"city":city,"error":"city nahi mili"})
+  place=geo["results"][0]
+  w=requests.get("https://api.open-meteo.com/v1/forecast",params={"latitude":place["latitude"],"longitude":place["longitude"],"current":"temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m","timezone":"Asia/Kolkata"},timeout=8,headers=HDR).json()
+  cur=w.get("current",{})
+  return jsonify({"city":place["name"],"state":place.get("admin1",""),"temp":cur.get("temperature_2m"),"humidity":cur.get("relative_humidity_2m"),"wind":cur.get("wind_speed_10m"),"code":cur.get("weather_code")})
+ except Exception as e:return jsonify({"city":city,"error":str(e)})
+@app.route('/api/currency')
+def api_currency():
+ amount=request.args.get('amount',1,type=float);frm=(request.args.get('from') or 'USD').strip().upper();to=(request.args.get('to') or 'INR').strip().upper()
+ try:
+  data=requests.get(f"https://api.exchangerate-api.com/v4/latest/{frm}",timeout=8,headers=HDR).json()
+  rate=data.get("rates",{}).get(to)
+  if not rate:return jsonify({"error":"currency nahi mili"})
+  return jsonify({"amount":amount,"from":frm,"to":to,"rate":rate,"result":round(amount*rate,2),"date":data.get("date","")})
+ except Exception as e:return jsonify({"error":str(e)})
+@app.route('/api/dictionary')
+def api_dictionary():
+ word=(request.args.get('word') or '').strip().lower()
+ if not word:return jsonify({"error":"word khali hai"})
+ try:
+  data=requests.get("https://api.dictionaryapi.dev/api/v2/entries/en/"+urllib.parse.quote(word),timeout=8,headers=HDR).json()
+  entry=data[0];meanings=[]
+  for m in entry.get("meanings",[])[:3]:
+   defs=m.get("definitions",[])
+   if defs:meanings.append({"type":m.get("partOfSpeech",""),"meaning":defs[0].get("definition",""),"example":defs[0].get("example","")})
+  return jsonify({"word":word,"phonetic":entry.get("phonetic",""),"meanings":meanings})
+ except:return jsonify({"word":word,"error":"matlab nahi mila"})
+@app.route('/api/wiki')
+def api_wiki():
+ q=(request.args.get('q') or '').strip();lang=(request.args.get('lang') or 'en').strip()
+ if not q:return jsonify({"error":"query khali hai"})
+ try:
+  data=requests.get(f"https://{lang}.wikipedia.org/api/rest_v1/page/summary/"+urllib.parse.quote(q.replace(" ","_")),timeout=8,headers=HDR).json()
+  return jsonify({"title":data.get("title",q),"description":data.get("description",""),"extract":data.get("extract",""),"image":(data.get("thumbnail") or {}).get("source",""),"url":(data.get("content_urls",{}).get("desktop") or {}).get("page","")})
+ except:return jsonify({"query":q,"error":"wikipedia pe nahi mila"})
+@app.route('/api/stats')
+def api_stats():
+ conn=get_db()
+ try:
+  data={"pages":conn.execute("SELECT COUNT(*) FROM pages").fetchone()[0],"words":conn.execute("SELECT COUNT(*) FROM index_table").fetchone()[0],"searches":conn.execute("SELECT COUNT(*) FROM search_log").fetchone()[0],"frontier":len(frontier),"visited":len(visited),"sites":len(known_domains),"robots":ROBOTS,"crawler_running":crawler_running,"robot_abhi":stats_live["robot_abhi"],"last_active":stats_live["last_active"],"engine":"ROBBER","founder":"Abhishek Pal"}
+ finally:conn.close()
+ return jsonify(data)
+@app.route('/health')
+def health():return jsonify({"status":"ok","engine":"ROBBER","crawler_running":crawler_running,"time":datetime.now().isoformat()})
+@app.route('/ping')
+def ping():return "pong"
+@app.route('/robots.txt')
+def robots_txt():return Response("User-agent: *\nAllow: /\nSitemap: /sitemap.xml\n",mimetype="text/plain")
+@app.route('/sitemap.xml')
+def sitemap_xml():
+ conn=get_db();rows=conn.execute("SELECT url,created_at FROM pages ORDER BY id DESC LIMIT 5000").fetchall();conn.close()
+ xml=['<?xml version="1.0" encoding="UTF-8"?>','<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">']
+ for url,created in rows:xml.append(f"<url><loc>{url}</loc><lastmod>{str(created)[:10]}</lastmod></url>")
+ xml.append('</urlset>');return Response("\n".join(xml),mimetype="application/xml")
+@app.errorhandler(404)
+def not_found(e):
+ if request.path.startswith('/api/'):return jsonify({"error":"ye page nahi hai"}),404
+ return redirect('/')
+@app.route('/')
+def home():
+ idx=os.path.join(BASE,'index.html')
+ if os.path.exists(idx):return send_file(idx)
+ return '<html><body style="text-align:center;padding-top:120px;font-family:Arial"><h1><span style="color:#FF2D2D">ROB</span>BER</h1><p>Engine chal gaya dost. Ab index.html lagao.</p></body></html>'
+if __name__=='__main__':
+ app.run(host='0.0.0.0',port=int(os.environ.get('PORT',5000)))
